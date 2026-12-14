@@ -99,14 +99,19 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
 
       const rawCurrency = parsed.inputCurrency as string | undefined;
       const paymentMode = parsed.paymentMode || 'card';
-      const validCurrencies: InputCurrencyMode[] = ['BRL', 'USD', 'EUR', 'ARS'];
+      const validCurrencies: InputCurrencyMode[] = ['BRL', 'USD', 'EUR'];
       let inputCurrency: InputCurrencyMode =
         rawCurrency && validCurrencies.includes(rawCurrency as InputCurrencyMode)
           ? (rawCurrency as InputCurrencyMode)
           : 'BRL';
-      if (paymentMode === 'pix' && inputCurrency !== 'BRL' && inputCurrency !== 'ARS') {
+      if (paymentMode === 'pix' && inputCurrency !== 'BRL') {
         inputCurrency = 'BRL';
       }
+
+      const converterDirection: 'BRL_TO_ARS' | 'ARS_TO_BRL' =
+        rawCurrency === 'ARS' || parsed.converterDirection === 'ARS_TO_BRL'
+          ? 'ARS_TO_BRL'
+          : 'BRL_TO_ARS';
 
       return {
         arqRateInput:
@@ -123,7 +128,7 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
         usdAmountInput: parsed.usdAmountInput ?? '20',
         eurAmountInput: parsed.eurAmountInput ?? '31,45',
         arsBudgetInput: parsed.arsBudgetInput ?? '30000',
-        converterDirection: inputCurrency === 'ARS' ? 'ARS_TO_BRL' : 'BRL_TO_ARS',
+        converterDirection,
         config,
       };
     }
@@ -358,6 +363,9 @@ export const App: React.FC = () => {
 
   const paymentMode: PaymentMode = userState.paymentMode || 'card';
   const inputCurrency: InputCurrencyMode = userState.inputCurrency || 'BRL';
+  const converterDirection: 'BRL_TO_ARS' | 'ARS_TO_BRL' =
+    userState.converterDirection === 'ARS_TO_BRL' ? 'ARS_TO_BRL' : 'BRL_TO_ARS';
+  const isReverseMode = converterDirection === 'ARS_TO_BRL';
   const selectedPixSlug = userState.selectedPixSlug || 'banco-galicia';
 
   const { activeOficialRate, activeBankName } = useMemo(() => {
@@ -505,7 +513,7 @@ export const App: React.FC = () => {
   );
 
   const effectiveBrlForAlerts = useMemo(() => {
-    if (inputCurrency === 'ARS') {
+    if (isReverseMode) {
       return paymentMode === 'pix'
         ? reverseSimulation.pixBrl
         : reverseSimulation.cardBrl;
@@ -524,6 +532,7 @@ export const App: React.FC = () => {
   }, [
     dualQuotes.usdBrlComercialSpot,
     inputCurrency,
+    isReverseMode,
     paymentMode,
     reverseSimulation.cardBrl,
     reverseSimulation.pixBrl,
@@ -533,7 +542,7 @@ export const App: React.FC = () => {
   ]);
 
   const modalDolaresFatura = useMemo(() => {
-    if (inputCurrency === 'ARS') {
+    if (isReverseMode) {
       return roundUp2Decimals(reverseSimulation.cardUsd);
     }
     if (inputCurrency === 'USD') {
@@ -545,6 +554,7 @@ export const App: React.FC = () => {
     return simulation.dolaresFatura;
   }, [
     inputCurrency,
+    isReverseMode,
     reverseSimulation.cardUsd,
     simulation.dolaresFatura,
     valorEurNumeric,
@@ -552,7 +562,7 @@ export const App: React.FC = () => {
   ]);
 
   const modalTotalArs = useMemo(() => {
-    if (inputCurrency === 'ARS') {
+    if (isReverseMode) {
       return valorArsNumeric;
     }
     if (paymentMode === 'pix') {
@@ -567,6 +577,7 @@ export const App: React.FC = () => {
     activePixRate,
     effectiveBrlForAlerts,
     inputCurrency,
+    isReverseMode,
     modalDolaresFatura,
     paymentMode,
     simulation.custoTotalCartaoArs,
@@ -864,6 +875,7 @@ export const App: React.FC = () => {
             <SmartConverterHero
           paymentMode={paymentMode}
           inputCurrency={inputCurrency}
+          converterDirection={converterDirection}
           purchaseBrlInput={userState.purchaseBrlInput}
           usdAmountInput={userState.usdAmountInput ?? ''}
           eurAmountInput={userState.eurAmountInput ?? ''}
@@ -890,19 +902,19 @@ export const App: React.FC = () => {
             setUserState((prev) => ({
               ...prev,
               paymentMode: mode,
-              inputCurrency:
-                mode === 'pix' &&
-                prev.inputCurrency !== 'BRL' &&
-                prev.inputCurrency !== 'ARS'
-                  ? 'BRL'
-                  : prev.inputCurrency,
+              inputCurrency: mode === 'pix' ? 'BRL' : prev.inputCurrency,
             }))
           }
           onChangeInputCurrency={(currency) =>
             setUserState((prev) => ({
               ...prev,
               inputCurrency: currency,
-              converterDirection: currency === 'ARS' ? 'ARS_TO_BRL' : 'BRL_TO_ARS',
+            }))
+          }
+          onChangeConverterDirection={(dir) =>
+            setUserState((prev) => ({
+              ...prev,
+              converterDirection: dir,
             }))
           }
           onPurchaseBrlChange={handlePurchaseBrlChange}
@@ -1051,14 +1063,16 @@ export const App: React.FC = () => {
           lastAlertedAmountRef.current = null;
           setIsDavidModalOpen(false);
           setUserState((prev) => {
+            if (prev.converterDirection === 'ARS_TO_BRL') {
+              return { ...prev, arsBudgetInput: '30000' };
+            }
             const curr = prev.inputCurrency || 'BRL';
-            if (curr === 'ARS') return { ...prev, arsBudgetInput: '30000' };
             if (curr === 'USD') return { ...prev, usdAmountInput: '20' };
             if (curr === 'EUR') return { ...prev, eurAmountInput: '20' };
             return { ...prev, purchaseBrlInput: '100' };
           });
           showToast(
-            inputCurrency === 'ARS'
+            isReverseMode
               ? '👏 Aí sim, David! Voltou pros $ 30.000 ARS — orgulho de você!'
               : inputCurrency === 'USD'
                 ? '👏 Aí sim, David! Voltou pros US$ 20 — orgulho de você!'

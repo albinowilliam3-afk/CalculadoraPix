@@ -228,20 +228,53 @@
 .card-mode-swap {
   translate: 0px 0px;
   scale: 1;
-  animation: cardModeSwapIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cardModeSwapIn 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes cardModeSwapIn {
   0% {
-    opacity: 0.72;
-    translate: 0px 6px;
-    scale: 0.985;
+    opacity: 0.6;
+    translate: 0px 10px;
+    scale: 0.975;
+    filter: blur(2px);
   }
   100% {
     opacity: 1;
     translate: 0px 0px;
     scale: 1;
+    filter: blur(0px);
   }
+}
+
+.direction-swap-content {
+  animation: directionContentReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes directionContentReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.direction-swap-btn {
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 0.25s ease,
+    color 0.25s ease,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.direction-swap-icon {
+  transition: transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.direction-swap-icon.is-reversed {
+  transform: rotate(180deg);
 }
 
 /* Compact Scrollable Top-5 List (`customize-scrollbar-color-and-thickness`) */
@@ -529,8 +562,13 @@ dialog.app-alert-modal::backdrop {
 
   .david-3d-emblem.is-shaking,
   .david-3d-coin-float,
-  .card-mode-swap {
+  .card-mode-swap,
+  .direction-swap-content {
     animation: none !important;
+  }
+
+  .direction-swap-icon {
+    transition: none !important;
   }
 
   ::view-transition-group(*),
