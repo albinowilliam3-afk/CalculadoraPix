@@ -164,6 +164,82 @@ export function simulateRealPurchase(params: {
   };
 }
 
+export interface ReverseArsSimulationResult {
+  valorArs: number;
+  /** Conversão no Cartão (usando Dólar Oficial do banco + taxa da bandeira) */
+  cardBrl: number;
+  cardUsd: number;
+  cardEur: number;
+  /** Conversão no Pix (usando cotação da carteira Pix + Spot comercial para referência USD/EUR) */
+  pixBrl: number;
+  pixUsd: number;
+  pixEur: number;
+  /** Comparação entre Cartão e Pix em Reais (no modo inverso, render MAIS Reais é melhor) */
+  diffBrlAbs: number;
+  diffPctBrl: number;
+  cardWins: boolean;
+  pixWins: boolean;
+}
+
+export function simulateReverseFromArs(params: {
+  valorArs: number;
+  dolarOficialBanco: number;
+  usdBrlBandeira: number;
+  usdBrlComercialSpot: number;
+  cotacaoPix: number;
+}): ReverseArsSimulationResult {
+  const {
+    valorArs,
+    dolarOficialBanco,
+    usdBrlBandeira,
+    usdBrlComercialSpot,
+    cotacaoPix,
+  } = params;
+
+  const safeArs = Math.max(0, valorArs);
+  if (safeArs <= 0) {
+    return {
+      valorArs: 0,
+      cardBrl: 0,
+      cardUsd: 0,
+      cardEur: 0,
+      pixBrl: 0,
+      pixUsd: 0,
+      pixEur: 0,
+      diffBrlAbs: 0,
+      diffPctBrl: 0,
+      cardWins: true,
+      pixWins: true,
+    };
+  }
+
+  const cardUsd = dolarOficialBanco > 0 ? safeArs / dolarOficialBanco : 0;
+  const cardBrl = usdBrlBandeira > 0 ? cardUsd * usdBrlBandeira : 0;
+  const cardEur = cardUsd / EMPIRICAL_EUR_TO_USD_CARD_RATE;
+
+  const pixBrl = cotacaoPix > 0 ? safeArs / cotacaoPix : 0;
+  const pixUsd = usdBrlComercialSpot > 0 ? pixBrl / usdBrlComercialSpot : 0;
+  const pixEur = pixUsd / EMPIRICAL_EUR_TO_USD_CARD_RATE;
+
+  const diffBrlAbs = Math.abs(cardBrl - pixBrl);
+  const baseBrl = Math.min(cardBrl, pixBrl);
+  const diffPctBrl = baseBrl > 0 ? (diffBrlAbs / baseBrl) * 100 : 0;
+
+  return {
+    valorArs: safeArs,
+    cardBrl,
+    cardUsd,
+    cardEur,
+    pixBrl,
+    pixUsd,
+    pixEur,
+    diffBrlAbs,
+    diffPctBrl,
+    cardWins: cardBrl >= pixBrl,
+    pixWins: pixBrl >= cardBrl,
+  };
+}
+
 export interface DavidSpendingFeedback {
   level: 'benchmark' | 'calm' | 'watch' | 'warning' | 'critical';
   badge: string;

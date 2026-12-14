@@ -43,6 +43,11 @@ export function formatBrl(value: number): string {
   return brlFormatter.format(value);
 }
 
+export function formatEur(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  return brlFormatter.format(value);
+}
+
 export function formatUsd(value: number, decimals: 2 | 4 = 2): string {
   if (!Number.isFinite(value)) return '—';
   return decimals === 4 ? usdFormatter4.format(value) : usdFormatter2.format(value);

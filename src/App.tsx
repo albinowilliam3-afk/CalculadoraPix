@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { Calculator, DollarSign } from 'lucide-react';
 import { DavidWarningModal } from './components/DavidWarningModal';
 import { InstallAppDialog } from './components/InstallAppDialog';
 import { LiveHeader } from './components/LiveHeader';
 import { RankingTabs } from './components/RankingTabs';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SmartConverterHero } from './components/SmartConverterHero';
+import { WhereToBuyUsdSection } from './components/WhereToBuyUsdSection';
 import {
   CALIBRATED_FALLBACK_BUNDLE,
   fetchLiveMarketBundle,
@@ -17,6 +20,7 @@ import {
   getDavidSpendingFeedback,
   roundUp2Decimals,
   simulateRealPurchase,
+  simulateReverseFromArs,
 } from './lib/calculator';
 import { formatArs, parseFlexibleDecimal } from './lib/formatters';
 import {
@@ -93,12 +97,16 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
           ? config.defaultBankSlug || defaultBank
           : parsed.selectedBankSlug || config.defaultBankSlug || defaultBank;
 
-      const rawCurrency = parsed.inputCurrency as string;
+      const rawCurrency = parsed.inputCurrency as string | undefined;
       const paymentMode = parsed.paymentMode || 'card';
-      const inputCurrency: InputCurrencyMode =
-        paymentMode === 'pix' || rawCurrency === 'ARS' || !rawCurrency
-          ? 'BRL'
-          : (rawCurrency as InputCurrencyMode);
+      const validCurrencies: InputCurrencyMode[] = ['BRL', 'USD', 'EUR', 'ARS'];
+      let inputCurrency: InputCurrencyMode =
+        rawCurrency && validCurrencies.includes(rawCurrency as InputCurrencyMode)
+          ? (rawCurrency as InputCurrencyMode)
+          : 'BRL';
+      if (paymentMode === 'pix' && inputCurrency !== 'BRL' && inputCurrency !== 'ARS') {
+        inputCurrency = 'BRL';
+      }
 
       return {
         arqRateInput:
@@ -110,11 +118,12 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
         selectedPixSlug: resolvedPixSlug,
         paymentMode,
         inputCurrency,
-        manualOficialInput: parsed.manualOficialInput || '1553',
+        manualOficialInput: parsed.manualOficialInput || '1650',
         purchaseBrlInput: purchaseBrl,
         usdAmountInput: parsed.usdAmountInput ?? '20',
         eurAmountInput: parsed.eurAmountInput ?? '31,45',
-        converterDirection: 'BRL_TO_ARS',
+        arsBudgetInput: parsed.arsBudgetInput ?? '30000',
+        converterDirection: inputCurrency === 'ARS' ? 'ARS_TO_BRL' : 'BRL_TO_ARS',
         config,
       };
     }
@@ -129,10 +138,11 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
     selectedPixSlug: DEFAULT_CONFIG.defaultPixSlug || 'banco-galicia',
     paymentMode: 'card',
     inputCurrency: 'BRL',
-    manualOficialInput: '1553',
+    manualOficialInput: '1650',
     purchaseBrlInput: '100',
     usdAmountInput: '20',
     eurAmountInput: '31,45',
+    arsBudgetInput: '30000',
     converterDirection: 'BRL_TO_ARS',
     config: DEFAULT_CONFIG,
   };
@@ -155,6 +165,7 @@ export const App: React.FC = () => {
   );
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [activeView, setActiveView] = useState<'calculator' | 'buy-usd'>('calculator');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isInstallOpen, setIsInstallOpen] = useState<boolean>(false);
   const [isDavidModalOpen, setIsDavidModalOpen] = useState<boolean>(false);
@@ -441,6 +452,11 @@ export const App: React.FC = () => {
     [userState.eurAmountInput]
   );
 
+  const valorArsNumeric = useMemo(
+    () => parseFlexibleDecimal(userState.arsBudgetInput || '0'),
+    [userState.arsBudgetInput]
+  );
+
   const dualQuotes = useMemo(
     () =>
       calculateDualCardQuotes({
@@ -470,7 +486,30 @@ export const App: React.FC = () => {
     ]
   );
 
+  const reverseSimulation = useMemo(
+    () =>
+      simulateReverseFromArs({
+        valorArs: valorArsNumeric,
+        dolarOficialBanco: activeOficialRate,
+        usdBrlBandeira: dualQuotes.usdBrlBandeira,
+        usdBrlComercialSpot: dualQuotes.usdBrlComercialSpot,
+        cotacaoPix: activePixRate,
+      }),
+    [
+      activeOficialRate,
+      activePixRate,
+      dualQuotes.usdBrlBandeira,
+      dualQuotes.usdBrlComercialSpot,
+      valorArsNumeric,
+    ]
+  );
+
   const effectiveBrlForAlerts = useMemo(() => {
+    if (inputCurrency === 'ARS') {
+      return paymentMode === 'pix'
+        ? reverseSimulation.pixBrl
+        : reverseSimulation.cardBrl;
+    }
     if (inputCurrency === 'USD') {
       return valorUsdNumeric * dualQuotes.usdBrlComercialSpot;
     }
@@ -485,12 +524,18 @@ export const App: React.FC = () => {
   }, [
     dualQuotes.usdBrlComercialSpot,
     inputCurrency,
+    paymentMode,
+    reverseSimulation.cardBrl,
+    reverseSimulation.pixBrl,
     valorBrlNumeric,
     valorEurNumeric,
     valorUsdNumeric,
   ]);
 
   const modalDolaresFatura = useMemo(() => {
+    if (inputCurrency === 'ARS') {
+      return roundUp2Decimals(reverseSimulation.cardUsd);
+    }
     if (inputCurrency === 'USD') {
       return roundUp2Decimals(valorUsdNumeric);
     }
@@ -498,9 +543,18 @@ export const App: React.FC = () => {
       return roundUp2Decimals(valorEurNumeric * EMPIRICAL_EUR_TO_USD_CARD_RATE);
     }
     return simulation.dolaresFatura;
-  }, [inputCurrency, simulation.dolaresFatura, valorEurNumeric, valorUsdNumeric]);
+  }, [
+    inputCurrency,
+    reverseSimulation.cardUsd,
+    simulation.dolaresFatura,
+    valorEurNumeric,
+    valorUsdNumeric,
+  ]);
 
   const modalTotalArs = useMemo(() => {
+    if (inputCurrency === 'ARS') {
+      return valorArsNumeric;
+    }
     if (paymentMode === 'pix') {
       return effectiveBrlForAlerts * activePixRate;
     }
@@ -516,6 +570,7 @@ export const App: React.FC = () => {
     modalDolaresFatura,
     paymentMode,
     simulation.custoTotalCartaoArs,
+    valorArsNumeric,
   ]);
 
   const effectiveSavingsArs = useMemo(() => {
@@ -699,6 +754,46 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleArsBudgetChange = (val: string, isInstantPreset = false) => {
+    setUserState((prev) => ({
+      ...prev,
+      arsBudgetInput: val,
+    }));
+
+    const numericArs = parseFlexibleDecimal(val);
+    const rate =
+      paymentMode === 'pix' ? activePixRate : dualQuotes.metodoBCotacaoContinua;
+    const equivBrl = rate > 0 ? numericArs / rate : 0;
+    if (
+      isInstantPreset &&
+      userState.config.davidGuardEnabled &&
+      equivBrl >= HIGH_SPEND_MODAL_THRESHOLD_BRL
+    ) {
+      lastAlertedAmountRef.current = Math.round(equivBrl * 100) / 100;
+      setDavidModalVariant((v) => v + 1);
+      setIsDavidModalOpen(true);
+    }
+  };
+
+  const switchMainView = useCallback(
+    (nextView: 'calculator' | 'buy-usd') => {
+      if (nextView === activeView) return;
+      const docWithVT = document as Document & {
+        startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+      };
+      if (!docWithVT.startViewTransition) {
+        setActiveView(nextView);
+        return;
+      }
+      docWithVT.startViewTransition(() => {
+        flushSync(() => {
+          setActiveView(nextView);
+        });
+      });
+    },
+    [activeView]
+  );
+
   return (
     <div className="min-h-dvh flex flex-col">
       <LiveHeader
@@ -730,12 +825,49 @@ export const App: React.FC = () => {
       )}
 
       <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 py-4 pb-safe">
-        <SmartConverterHero
+        {/* Navegação principal: Calculadora (Pix/Cartão/Moedas) vs Onde comprar Dólar */}
+        <nav
+          aria-label="Seções principais"
+          className="bank-surface grid grid-cols-2 gap-1.5 rounded-2xl p-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => switchMainView('calculator')}
+            aria-current={activeView === 'calculator' ? 'page' : undefined}
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
+              activeView === 'calculator'
+                ? 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Calculator className="h-4 w-4 shrink-0" />
+            <span className="truncate">Calculadora</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchMainView('buy-usd')}
+            aria-current={activeView === 'buy-usd' ? 'page' : undefined}
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
+              activeView === 'buy-usd'
+                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <DollarSign className="h-4 w-4 shrink-0" />
+            <span className="truncate">Comprar Dólar</span>
+          </button>
+        </nav>
+
+        {activeView === 'calculator' ? (
+          <>
+            <SmartConverterHero
           paymentMode={paymentMode}
           inputCurrency={inputCurrency}
           purchaseBrlInput={userState.purchaseBrlInput}
           usdAmountInput={userState.usdAmountInput ?? ''}
           eurAmountInput={userState.eurAmountInput ?? ''}
+          arsBudgetInput={userState.arsBudgetInput ?? ''}
           arqRateInput={userState.arqRateInput}
           isArqManual={userState.isArqManual}
           cotacaoArqNumeric={cotacaoArqNumeric}
@@ -752,29 +884,31 @@ export const App: React.FC = () => {
           cardSpreadPct={userState.config.cardSpread * 100}
           quotes={dualQuotes}
           simulation={simulation}
+          reverseSimulation={reverseSimulation}
           davidFeedback={davidFeedback}
           onChangePaymentMode={(mode) =>
             setUserState((prev) => ({
               ...prev,
               paymentMode: mode,
-              inputCurrency: mode === 'pix' ? 'BRL' : prev.inputCurrency,
+              inputCurrency:
+                mode === 'pix' &&
+                prev.inputCurrency !== 'BRL' &&
+                prev.inputCurrency !== 'ARS'
+                  ? 'BRL'
+                  : prev.inputCurrency,
             }))
           }
           onChangeInputCurrency={(currency) =>
             setUserState((prev) => ({
               ...prev,
               inputCurrency: currency,
+              converterDirection: currency === 'ARS' ? 'ARS_TO_BRL' : 'BRL_TO_ARS',
             }))
           }
           onPurchaseBrlChange={handlePurchaseBrlChange}
           onUsdAmountChange={handleUsdAmountChange}
           onEurAmountChange={handleEurAmountChange}
-          onArsBudgetChange={(val) =>
-            setUserState((prev) => ({
-              ...prev,
-              arsBudgetInput: val,
-            }))
-          }
+          onArsBudgetChange={handleArsBudgetChange}
           onArqInputChange={(val) =>
             setUserState((prev) => ({
               ...prev,
@@ -859,6 +993,25 @@ export const App: React.FC = () => {
             );
           }}
         />
+          </>
+        ) : (
+          <WhereToBuyUsdSection
+            oficialBanks={market.oficialBanks}
+            selectedBankSlug={userState.selectedBankSlug}
+            onSelectBankForCard={(slug, bankName, ask) => {
+              setUserState((prev) => ({
+                ...prev,
+                paymentMode: 'card',
+                selectedBankSlug: slug,
+              }));
+              switchMainView('calculator');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              showToast(
+                `Cartão atualizado: dólar ${bankName} ($${formatArs(ask, ask % 1 === 0 ? 0 : 2)})`
+              );
+            }}
+          />
+        )}
 
         <footer className="pt-2 pb-4 text-center text-[11px] text-[var(--text-muted)] space-y-1">
           <p>
@@ -899,16 +1052,19 @@ export const App: React.FC = () => {
           setIsDavidModalOpen(false);
           setUserState((prev) => {
             const curr = prev.inputCurrency || 'BRL';
+            if (curr === 'ARS') return { ...prev, arsBudgetInput: '30000' };
             if (curr === 'USD') return { ...prev, usdAmountInput: '20' };
             if (curr === 'EUR') return { ...prev, eurAmountInput: '20' };
             return { ...prev, purchaseBrlInput: '100' };
           });
           showToast(
-            inputCurrency === 'USD'
-              ? '👏 Aí sim, David! Voltou pros US$ 20 — orgulho de você!'
-              : inputCurrency === 'EUR'
-                ? '👏 Aí sim, David! Voltou pros € 20 — orgulho de você!'
-                : '👏 Aí sim, David! Voltou pros R$ 100 — orgulho de você!'
+            inputCurrency === 'ARS'
+              ? '👏 Aí sim, David! Voltou pros $ 30.000 ARS — orgulho de você!'
+              : inputCurrency === 'USD'
+                ? '👏 Aí sim, David! Voltou pros US$ 20 — orgulho de você!'
+                : inputCurrency === 'EUR'
+                  ? '👏 Aí sim, David! Voltou pros € 20 — orgulho de você!'
+                  : '👏 Aí sim, David! Voltou pros R$ 100 — orgulho de você!'
           );
         }}
         onNextVariant={() => setDavidModalVariant((v) => v + 1)}

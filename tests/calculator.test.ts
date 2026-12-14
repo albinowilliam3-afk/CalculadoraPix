@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  calculateDualCardQuotes,
+  DEFAULT_CONFIG,
+  EMPIRICAL_EUR_TO_USD_CARD_RATE,
+  roundUp2Decimals,
+  simulateRealPurchase,
+  simulateReverseFromArs,
+} from '../src/lib/calculator.ts';
+import {
+  formatArs,
+  formatBrl,
+  formatEur,
+  formatUsd,
+  parseFlexibleDecimal,
+} from '../src/lib/formatters.ts';
+
+test('calculateDualCardQuotes computes Method A and Method B consistently', () => {
+  const quotes = calculateDualCardQuotes({
+    cotacaoArq: 306.89,
+    dolarOficial: 1650,
+    liveSpotUsdBrl: 5.5,
+    config: DEFAULT_CONFIG,
+  });
+
+  assert.ok(quotes.usdBrlBandeira < 5.5);
+  assert.ok(quotes.metodoBCotacaoContinua > 0);
+  assert.ok(Math.abs(quotes.metodoBCotacaoContinua - 1650 / quotes.usdBrlBandeira) < 1e-9);
+});
+
+test('simulateReverseFromArs converts Pesos to BRL, USD, and EUR accurately', () => {
+  const dolarOficial = 1650;
+  const usdBrlSpot = 5.5;
+  const usdBrlBandeira = usdBrlSpot * (1 - DEFAULT_CONFIG.cardSpread);
+  const cotacaoPix = 307.0;
+
+  // Test with $ 33.000 ARS -> exactly US$ 20,00 at $ 1.650
+  const result = simulateReverseFromArs({
+    valorArs: 33000,
+    dolarOficialBanco: dolarOficial,
+    usdBrlBandeira,
+    usdBrlComercialSpot: usdBrlSpot,
+    cotacaoPix,
+  });
+
+  assert.equal(result.valorArs, 33000);
+  assert.ok(Math.abs(result.cardUsd - 20) < 1e-9);
+  assert.ok(Math.abs(result.cardBrl - 20 * usdBrlBandeira) < 1e-9);
+  assert.ok(Math.abs(result.cardEur - 20 / EMPIRICAL_EUR_TO_USD_CARD_RATE) < 1e-9);
+
+  assert.ok(Math.abs(result.pixBrl - 33000 / cotacaoPix) < 1e-9);
+  assert.ok(Math.abs(result.pixUsd - result.pixBrl / usdBrlSpot) < 1e-9);
+  assert.ok(Math.abs(result.pixEur - result.pixUsd / EMPIRICAL_EUR_TO_USD_CARD_RATE) < 1e-9);
+
+  // Card rate (~302.39 ARS/BRL) is cheaper than Pix (307 ARS/BRL), so Card yields MORE BRL
+  assert.equal(result.cardWins, true);
+  assert.equal(result.pixWins, false);
+  assert.ok(result.cardBrl > result.pixBrl);
+  assert.ok(Math.abs(result.diffBrlAbs - (result.cardBrl - result.pixBrl)) < 1e-9);
+});
+
+test('simulateReverseFromArs marks Pix as winner when Pix yields more BRL', () => {
+  const result = simulateReverseFromArs({
+    valorArs: 30000,
+    dolarOficialBanco: 1650,
+    usdBrlBandeira: 5.4,
+    usdBrlComercialSpot: 5.45,
+    cotacaoPix: 290, // cheaper than card (~305.55), so Pix yields more BRL
+  });
+
+  assert.equal(result.pixWins, true);
+  assert.equal(result.cardWins, false);
+  assert.ok(result.pixBrl > result.cardBrl);
+});
+
+test('simulateReverseFromArs round-trips with calibrated Euro transaction (€ 31,45 -> US$ 35,68)', () => {
+  const dolarOficial = 1650;
+  const arsForCalibratedEur = 35.68 * dolarOficial;
+
+  const result = simulateReverseFromArs({
+    valorArs: arsForCalibratedEur,
+    dolarOficialBanco: dolarOficial,
+    usdBrlBandeira: 5.45,
+    usdBrlComercialSpot: 5.5,
+    cotacaoPix: 306,
+  });
+
+  assert.ok(Math.abs(result.cardUsd - 35.68) < 1e-9);
+  assert.ok(Math.abs(result.cardEur - 31.45) < 1e-6);
+});
+
+test('simulateReverseFromArs handles zero or negative input safely', () => {
+  const zero = simulateReverseFromArs({
+    valorArs: 0,
+    dolarOficialBanco: 1650,
+    usdBrlBandeira: 5.45,
+    usdBrlComercialSpot: 5.5,
+    cotacaoPix: 306,
+  });
+  assert.equal(zero.cardBrl, 0);
+  assert.equal(zero.cardUsd, 0);
+  assert.equal(zero.cardEur, 0);
+  assert.equal(zero.pixBrl, 0);
+  assert.equal(zero.diffBrlAbs, 0);
+});
+
+test('simulateRealPurchase rounds USD up to 2 decimals and calculates savings', () => {
+  const sim = simulateRealPurchase({
+    valorBrl: 100,
+    cotacaoArq: 310,
+    dolarOficialBanco: 1650,
+    usdBrlBandeira: 5.45,
+    metodoACotacaoEstimada: 300,
+  });
+  assert.equal(sim.dolaresFatura, roundUp2Decimals(100 / 5.45));
+  assert.equal(sim.custoTotalCartaoArs, sim.dolaresFatura * 1650);
+  assert.equal(sim.custoTotalArqArs, 31000);
+});
+
+test('formatters and parseFlexibleDecimal handle Brazilian/Argentine formats', () => {
+  assert.equal(parseFlexibleDecimal('30000'), 30000);
+  assert.equal(parseFlexibleDecimal('30.000,50'), 30000.5);
+  assert.equal(parseFlexibleDecimal('31,45'), 31.45);
+  assert.equal(parseFlexibleDecimal('100.25'), 100.25);
+  assert.ok(formatArs(30000, 0).includes('30'));
+  assert.ok(formatBrl(100.5).includes('100,50'));
+  assert.ok(formatEur(31.45).includes('31,45'));
+  assert.ok(formatUsd(20).includes('20.00'));
+});

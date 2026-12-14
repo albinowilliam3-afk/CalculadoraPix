@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   CreditCard,
@@ -13,11 +14,13 @@ import type {
   DavidSpendingFeedback,
   DualCardQuoteResult,
   PurchaseSimulationResult,
+  ReverseArsSimulationResult,
 } from '../lib/calculator';
 import { EMPIRICAL_EUR_TO_USD_CARD_RATE, roundUp2Decimals } from '../lib/calculator';
 import {
   formatArs,
   formatBrl,
+  formatEur,
   formatPct,
   formatUsd,
   parseFlexibleDecimal,
@@ -54,13 +57,14 @@ interface SmartConverterHeroProps {
   cardSpreadPct: number;
   quotes: DualCardQuoteResult;
   simulation: PurchaseSimulationResult;
+  reverseSimulation: ReverseArsSimulationResult;
   davidFeedback: DavidSpendingFeedback | null;
   onChangePaymentMode: (mode: PaymentMode) => void;
   onChangeInputCurrency: (currency: InputCurrencyMode) => void;
   onPurchaseBrlChange: (val: string, isInstantPreset?: boolean) => void;
   onUsdAmountChange: (val: string, isInstantPreset?: boolean) => void;
   onEurAmountChange: (val: string, isInstantPreset?: boolean) => void;
-  onArsBudgetChange?: (val: string) => void;
+  onArsBudgetChange: (val: string, isInstantPreset?: boolean) => void;
   onArqInputChange?: (val: string) => void;
   onResetArqToLive?: () => void;
   onSelectBank: (slug: string | 'manual') => void;
@@ -102,6 +106,15 @@ const EUR_PRESETS: AmountPreset[] = [
   { label: '€ 100', value: '100' },
 ];
 
+const ARS_PRESETS: AmountPreset[] = [
+  { label: '$ 10.000', value: '10000' },
+  { label: '$ 25.000', value: '25000' },
+  { label: '$ 50.000', value: '50000' },
+  { label: '$ 100.000', value: '100000' },
+  { label: '$ 250.000', value: '250000' },
+  { label: '$ 500.000', value: '500000' },
+];
+
 function splitFormattedCurrency(formatted: string): { intPart: string; decPart: string } {
   const commaIdx = formatted.lastIndexOf(',');
   if (commaIdx === -1) return { intPart: formatted, decPart: '' };
@@ -117,6 +130,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   purchaseBrlInput,
   usdAmountInput,
   eurAmountInput,
+  arsBudgetInput = '',
   isArqManual,
   oficialBanks,
   pixProviders,
@@ -130,12 +144,14 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   cardSpreadPct,
   quotes,
   simulation,
+  reverseSimulation,
   davidFeedback,
   onChangePaymentMode,
   onChangeInputCurrency,
   onPurchaseBrlChange,
   onUsdAmountChange,
   onEurAmountChange,
+  onArsBudgetChange,
   onSelectBank,
   onSelectPixProvider,
   onCycleInlinePhrase,
@@ -144,10 +160,16 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   const [showCardDetails, setShowCardDetails] = useState(false);
   const [showPixCurrencyModal, setShowPixCurrencyModal] = useState(false);
   const cardHeadingRef = useRef<HTMLDivElement>(null);
+  const lastForeignCurrencyRef = useRef<'BRL' | 'USD' | 'EUR'>('BRL');
+
+  if (inputCurrency !== 'ARS') {
+    lastForeignCurrencyRef.current = inputCurrency;
+  }
 
   const isCardMode = paymentMode === 'card';
   const isUsdInput = inputCurrency === 'USD';
   const isEurInput = inputCurrency === 'EUR';
+  const isArsInput = inputCurrency === 'ARS';
 
   const activeCardBank =
     selectedBankSlug === 'manual'
@@ -160,7 +182,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   const switchPaymentModeSmooth = (nextMode: PaymentMode) => {
     if (nextMode === paymentMode) return;
 
-    if (nextMode === 'pix' && inputCurrency !== 'BRL') {
+    if (nextMode === 'pix' && inputCurrency !== 'BRL' && inputCurrency !== 'ARS') {
       onChangeInputCurrency('BRL');
     }
 
@@ -235,14 +257,52 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   const pixSaves = totalPixArs <= totalCardArs;
 
   // Número principal exibido gigante dentro do cartão (Roxo ou Verde)
-  const primaryDisplayFormatted = formatArs(
-    isCardMode ? totalCardArs : totalPixArs,
-    2
-  );
+  const primaryDisplayFormatted = isArsInput
+    ? formatBrl(isCardMode ? reverseSimulation.cardBrl : reverseSimulation.pixBrl)
+    : formatArs(isCardMode ? totalCardArs : totalPixArs, 2);
 
   const { intPart: mainInt, decPart: mainDec } = splitFormattedCurrency(
     primaryDisplayFormatted
   );
+
+  const effectiveBrlForAlertButton = isArsInput
+    ? isCardMode
+      ? reverseSimulation.cardBrl
+      : reverseSimulation.pixBrl
+    : effectiveBrlForPix;
+
+  const handleSwapDirection = () => {
+    if (!isArsInput) {
+      const currentArs = isCardMode ? totalCardArs : totalPixArs;
+      if (currentArs > 0) {
+        onArsBudgetChange(String(Math.round(currentArs)), false);
+      }
+      onChangeInputCurrency('ARS');
+      return;
+    }
+
+    const targetCurrency: 'BRL' | 'USD' | 'EUR' =
+      paymentMode === 'pix' ? 'BRL' : lastForeignCurrencyRef.current;
+
+    if (targetCurrency === 'BRL') {
+      const val = isCardMode ? reverseSimulation.cardBrl : reverseSimulation.pixBrl;
+      if (val > 0) {
+        onPurchaseBrlChange(val.toFixed(2).replace('.', ','), false);
+      }
+    } else if (targetCurrency === 'USD') {
+      const val = isCardMode ? reverseSimulation.cardUsd : reverseSimulation.pixUsd;
+      if (val > 0) {
+        onUsdAmountChange(val.toFixed(2).replace('.', ','), false);
+      }
+    } else {
+      const val = isCardMode ? reverseSimulation.cardEur : reverseSimulation.pixEur;
+      if (val > 0) {
+        onEurAmountChange(val.toFixed(2).replace('.', ','), false);
+      }
+    }
+
+    onChangeInputCurrency(targetCurrency);
+  };
 
   // Construção das Top 5 melhores cotações para o scroll compacto
   // 1) Modo Cartão: Top 5 bancos de Dólar Oficial (garantindo Ualá e Banco Galicia sempre visíveis na lista)
@@ -330,14 +390,18 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
       ? purchaseBrlInput
       : inputCurrency === 'USD'
         ? usdAmountInput
-        : eurAmountInput;
+        : inputCurrency === 'EUR'
+          ? eurAmountInput
+          : arsBudgetInput;
 
   const activePresets =
     inputCurrency === 'BRL'
       ? BRL_PRESETS
       : inputCurrency === 'USD'
         ? USD_PRESETS
-        : EUR_PRESETS;
+        : inputCurrency === 'EUR'
+          ? EUR_PRESETS
+          : ARS_PRESETS;
 
   const davidBannerStyles: Record<DavidSpendingFeedback['level'], string> = {
     benchmark: 'bg-[#5664F5]/10 border-[#5664F5]/25',
@@ -367,10 +431,12 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                 ? 'Quanto custa em Reais?'
                 : inputCurrency === 'USD'
                   ? 'Quanto custa em Dólar?'
-                  : 'Quanto custa em Euro?'}
+                  : inputCurrency === 'EUR'
+                    ? 'Quanto custa em Euro?'
+                    : 'Quanto você tem em Pesos?'}
             </label>
 
-            {/* Seletor simples de moeda: Sempre mantém R$ Reais, US$ Dólar e € Euro visíveis para transição suave */}
+            {/* Seletor simples de moeda: R$ Reais, US$ Dólar, € Euro e $ Pesos (inverso) */}
             <div
               role="group"
               aria-label="Escolher moeda digitada"
@@ -381,6 +447,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                   { id: 'BRL', label: 'R$ Reais' },
                   { id: 'USD', label: 'US$ Dólar' },
                   { id: 'EUR', label: '€ Euro' },
+                  { id: 'ARS', label: '$ Pesos' },
                 ] as const
               ).map((curr) => {
                 const active = inputCurrency === curr.id;
@@ -389,7 +456,11 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                     key={curr.id}
                     type="button"
                     onClick={() => {
-                      if (curr.id !== 'BRL' && paymentMode === 'pix') {
+                      if (
+                        curr.id !== 'BRL' &&
+                        curr.id !== 'ARS' &&
+                        paymentMode === 'pix'
+                      ) {
                         switchPaymentModeSmooth('card');
                       }
                       onChangeInputCurrency(curr.id);
@@ -420,7 +491,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                 ? 'R$'
                 : inputCurrency === 'USD'
                   ? 'US$'
-                  : '€'}
+                  : inputCurrency === 'EUR'
+                    ? '€'
+                    : '$'}
             </span>
             <input
               id="main-amount-input"
@@ -437,12 +510,26 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                 const v = e.target.value;
                 if (inputCurrency === 'BRL') onPurchaseBrlChange(v, false);
                 else if (inputCurrency === 'USD') onUsdAmountChange(v, false);
-                else onEurAmountChange(v, false);
+                else if (inputCurrency === 'EUR') onEurAmountChange(v, false);
+                else onArsBudgetChange(v, false);
               }}
               placeholder="0"
               className="w-full bg-transparent text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)] tabular-nums placeholder:text-[var(--text-muted)] focus:outline-none"
             />
-            <span className="bank-subtle ml-2 shrink-0 select-none rounded-xl px-2.5 py-1 text-xs font-extrabold text-[var(--text-primary)]">
+            <button
+              type="button"
+              onClick={handleSwapDirection}
+              title={
+                isArsInput
+                  ? 'Inverter para converter de Reais/Dólar/Euro para Pesos'
+                  : 'Inverter para converter de Pesos para Reais, Dólar e Euro'
+              }
+              aria-label="Inverter direção da conversão"
+              className="bank-subtle ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--brand-primary)] active:scale-95 transition"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </button>
+            <span className="bank-subtle ml-1.5 shrink-0 select-none rounded-xl px-2.5 py-1 text-xs font-extrabold text-[var(--text-primary)]">
               {inputCurrency}
             </span>
           </div>
@@ -460,7 +547,8 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                   onClick={() => {
                     if (inputCurrency === 'BRL') onPurchaseBrlChange(preset.value, true);
                     else if (inputCurrency === 'USD') onUsdAmountChange(preset.value, true);
-                    else onEurAmountChange(preset.value, true);
+                    else if (inputCurrency === 'EUR') onEurAmountChange(preset.value, true);
+                    else onArsBudgetChange(preset.value, true);
                   }}
                   className={`min-h-[36px] shrink-0 rounded-xl px-3 py-1 text-xs font-bold transition active:scale-95 ${
                     isActive
@@ -510,7 +598,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
               </span>
             </button>
 
-            {inputCurrency === 'BRL' ? (
+            {inputCurrency === 'BRL' || inputCurrency === 'ARS' ? (
               <button
                 role="tab"
                 type="button"
@@ -613,16 +701,20 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
             )}
           </div>
 
-          {/* VALOR PRINCIPAL GIGANTE EM PESOS */}
+          {/* VALOR PRINCIPAL GIGANTE (EM PESOS OU EM REAIS/USD/EUR NO MODO INVERSO) */}
           <div className="relative z-10 mt-3.5">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
-              Você vai pagar em Pesos
+              {isArsInput
+                ? isCardMode
+                  ? 'Equivalente em Reais (Cartão)'
+                  : 'Você recebe em Reais (Pix)'
+                : 'Você vai pagar em Pesos'}
             </div>
 
             <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-baseline tabular-nums">
                 <span className="mr-1.5 text-xl sm:text-2xl font-bold text-white/85">
-                  $
+                  {isArsInput ? 'R$' : '$'}
                 </span>
                 <span className="text-4xl sm:text-[42px] font-extrabold leading-none tracking-tight text-white">
                   {mainInt}
@@ -631,22 +723,130 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                   {mainDec}
                 </span>
                 <span className="ml-2 text-xs font-bold uppercase text-white/80">
-                  ARS
+                  {isArsInput ? 'BRL' : 'ARS'}
                 </span>
               </div>
 
-              {/* Pill secundária clara (Fatura USD no Cartão ou Cotação por R$ 1 no Pix) */}
+              {/* Pill secundária clara */}
               <span className="rounded-xl bg-white/18 px-2.5 py-1 text-xs font-extrabold text-white backdrop-blur-sm tabular-nums">
-                {isCardMode
-                  ? `Fatura: US$ ${formatUsd(effectiveDolaresFatura)}`
-                  : `$ ${formatArs(activePixRate)} / R$ 1`}
+                {isArsInput
+                  ? isCardMode
+                    ? `Dólar: $ ${formatArs(activeOficialRate, 0)}`
+                    : `$ ${formatArs(activePixRate)} / R$ 1`
+                  : isCardMode
+                    ? `Fatura: US$ ${formatUsd(effectiveDolaresFatura)}`
+                    : `$ ${formatArs(activePixRate)} / R$ 1`}
               </span>
             </div>
+
+            {/* No modo inverso (Pesos -> Outras moedas), exibe também Dólar e Euro lado a lado */}
+            {isArsInput && (
+              <div className="mt-3 grid grid-cols-2 gap-2 tabular-nums">
+                <div className="rounded-2xl bg-white/14 px-3 py-2 border border-white/15 backdrop-blur-sm">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-white/75">
+                    {isCardMode ? 'Em Dólar (US$)' : 'Em Dólar (ref.)'}
+                  </div>
+                  <div className="mt-0.5 text-base sm:text-lg font-extrabold text-white">
+                    US$ {formatUsd(isCardMode ? reverseSimulation.cardUsd : reverseSimulation.pixUsd)}
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-white/14 px-3 py-2 border border-white/15 backdrop-blur-sm">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-white/75">
+                    {isCardMode ? 'Em Euro (€)' : 'Em Euro (ref.)'}
+                  </div>
+                  <div className="mt-0.5 text-base sm:text-lg font-extrabold text-white">
+                    € {formatEur(isCardMode ? reverseSimulation.cardEur : reverseSimulation.pixEur)}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Barra Comparativa Direta em Linguagem Simples (Cartão vs Pix) */}
           <div className="relative z-10 mt-3.5 rounded-2xl bg-black/20 p-2.5 sm:px-3.5 sm:py-2.5 border border-white/15 backdrop-blur-md text-xs">
-            {isCardMode ? (
+            {isArsInput ? (
+              isCardMode ? (
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center justify-between sm:justify-start gap-1.5 text-white/90 tabular-nums">
+                    <span className="text-[11px] sm:text-xs text-white/80">
+                      No Pix ({cleanPixName}):
+                    </span>
+                    <strong className="font-extrabold text-white text-xs sm:text-[13px]">
+                      R$ {formatBrl(reverseSimulation.pixBrl)}
+                    </strong>
+                  </div>
+
+                  <div className="flex items-center justify-end sm:justify-start">
+                    <span
+                      className={`inline-flex w-full sm:w-auto items-center justify-center gap-1 rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-extrabold tabular-nums shadow-sm transition ${
+                        reverseSimulation.cardWins
+                          ? 'bg-emerald-500/85 text-white border border-emerald-300/40'
+                          : 'bg-rose-500/90 text-white border border-rose-300/50'
+                      }`}
+                    >
+                      {reverseSimulation.cardWins ? (
+                        <>
+                          <Check className="h-3 w-3 shrink-0" />
+                          <span>
+                            Cartão rende +R$ {formatBrl(reverseSimulation.diffBrlAbs)} (+
+                            {formatPct(reverseSimulation.diffPctBrl, 1)})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          <span>
+                            Cartão rende -R$ {formatBrl(reverseSimulation.diffBrlAbs)} (-
+                            {formatPct(reverseSimulation.diffPctBrl, 1)})
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center justify-between sm:justify-start gap-1.5 text-white/90 tabular-nums">
+                    <span className="text-[11px] sm:text-xs text-white/80">
+                      No cartão ({cleanBankName}):
+                    </span>
+                    <strong className="font-extrabold text-white text-xs sm:text-[13px]">
+                      R$ {formatBrl(reverseSimulation.cardBrl)}
+                    </strong>
+                  </div>
+
+                  <div className="flex items-center justify-end sm:justify-start">
+                    <button
+                      type="button"
+                      onClick={() => switchPaymentModeSmooth('card')}
+                      className={`inline-flex w-full sm:w-auto items-center justify-center gap-1 rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-extrabold tabular-nums shadow-sm transition active:scale-95 ${
+                        reverseSimulation.pixWins
+                          ? 'bg-emerald-500/85 text-white border border-emerald-300/40'
+                          : 'bg-rose-500/90 text-white border border-rose-300/50'
+                      }`}
+                    >
+                      {reverseSimulation.pixWins ? (
+                        <>
+                          <Check className="h-3 w-3 shrink-0" />
+                          <span>
+                            Pix rende +R$ {formatBrl(reverseSimulation.diffBrlAbs)} (+
+                            {formatPct(reverseSimulation.diffPctBrl, 1)})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          <span>
+                            Pix rende -R$ {formatBrl(reverseSimulation.diffBrlAbs)} (-
+                            {formatPct(reverseSimulation.diffPctBrl, 1)})
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : isCardMode ? (
               <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center justify-between sm:justify-start gap-1.5 text-white/90 tabular-nums">
                   <span className="text-[11px] sm:text-xs text-white/80">
@@ -801,7 +1001,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                   : 'Top 5 melhores cotações • Transferência Pix'}
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Toque para trocar • role para comparar o valor em Pesos
+                {isArsInput
+                  ? 'Toque para trocar • role para comparar quanto rende em Reais'
+                  : 'Toque para trocar • role para comparar o valor em Pesos'}
               </p>
             </div>
 
@@ -832,6 +1034,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                     oficialBanks.findIndex((b) => b.slug === bank.slug) + 1;
 
                   const rowTotalArs = effectiveDolaresFatura * bankAsk;
+                  const rowReverseUsd =
+                    bankAsk > 0 ? reverseSimulation.valorArs / bankAsk : 0;
+                  const rowReverseBrl = rowReverseUsd * quotes.usdBrlBandeira;
 
                   return (
                     <button
@@ -866,7 +1071,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                             </span>
                           </div>
                           <div className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
-                            Dólar Oficial: ${formatArs(bankAsk, 0)}
+                            {isArsInput
+                              ? `US$ ${formatUsd(rowReverseUsd)} • Oficial: $${formatArs(bankAsk, 0)}`
+                              : `Dólar Oficial: $${formatArs(bankAsk, 0)}`}
                           </div>
                         </div>
                       </div>
@@ -874,7 +1081,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="text-right tabular-nums">
                           <div className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)]">
-                            $ {formatArs(rowTotalArs, 0)} ARS
+                            {isArsInput
+                              ? `R$ ${formatBrl(rowReverseBrl)}`
+                              : `$ ${formatArs(rowTotalArs, 0)} ARS`}
                           </div>
                           <div className="text-[10px] font-bold text-[var(--brand-primary)]">
                             {isSelected ? 'Em uso' : 'Usar'}
@@ -902,6 +1111,8 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                     ) + 1;
 
                   const rowTotalArs = effectiveBrlForPix * wRate;
+                  const rowReverseBrl =
+                    wRate > 0 ? reverseSimulation.valorArs / wRate : 0;
 
                   return (
                     <button
@@ -944,7 +1155,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="text-right tabular-nums">
                           <div className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)]">
-                            $ {formatArs(rowTotalArs, 0)} ARS
+                            {isArsInput
+                              ? `R$ ${formatBrl(rowReverseBrl)}`
+                              : `$ ${formatArs(rowTotalArs, 0)} ARS`}
                           </div>
                           <div className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                             {isSelected ? 'Em uso' : 'Usar'}
@@ -980,7 +1193,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                 </p>
               </div>
 
-              {effectiveBrlForPix >= 400 ? (
+              {effectiveBrlForAlertButton >= 400 ? (
                 <button
                   type="button"
                   onClick={onOpenHighSpendModal}

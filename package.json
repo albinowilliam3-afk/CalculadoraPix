@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node -e \"import('esbuild').then(async ({build}) => { await build({ entryPoints: ['tests/calculator.test.ts', 'tests/apiService.test.ts'], outdir: 'node_modules/.tmp/tests', bundle: true, platform: 'node', format: 'esm' }); })\" && node --test node_modules/.tmp/tests/*.js"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

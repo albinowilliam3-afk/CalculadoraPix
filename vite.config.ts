@@ -114,7 +114,7 @@ export default defineConfig({
       '/api/usdbrl': {
         target: 'https://economia.awesomeapi.com.br',
         changeOrigin: true,
-        rewrite: () => '/json/last/USD-BRL',
+        rewrite: () => '/json/last/USD-BRL,USD-ARS',
       },
     },
   },
@@ -137,7 +137,7 @@ export default defineConfig({
       '/api/usdbrl': {
         target: 'https://economia.awesomeapi.com.br',
         changeOrigin: true,
-        rewrite: () => '/json/last/USD-BRL',
+        rewrite: () => '/json/last/USD-BRL,USD-ARS',
       },
     },
   },
