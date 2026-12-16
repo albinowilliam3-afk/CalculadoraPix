@@ -90,6 +90,25 @@ const FALLBACK_LOGOS: Record<string, string> = {
   peanutpix: 'https://images.compara.ar/peanut.png',
 };
 
+function withCacheBuster(url: string): string {
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_t=${Date.now()}`;
+}
+
+function parseUnixTimestampIso(ts?: string | number | null): string {
+  if (ts !== undefined && ts !== null && ts !== '') {
+    const num = typeof ts === 'number' ? ts : Number.parseFloat(ts);
+    if (Number.isFinite(num) && num > 1_000_000_000) {
+      const ms = num > 10_000_000_000 ? num : num * 1000;
+      const d = new Date(ms);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toISOString();
+      }
+    }
+  }
+  return new Date().toISOString();
+}
+
 async function fetchJsonStrict<T>(url: string, timeoutMs = 6500): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -521,7 +540,10 @@ async function fetchUsdProviders(): Promise<{
       6000
     );
   } catch {
-    rawList = await fetchJsonStrict<RawComparaDolarItem[]>('/api/comparadolar', 6500);
+    rawList = await fetchJsonStrict<RawComparaDolarItem[]>(
+      withCacheBuster('/api/comparadolar'),
+      6500
+    );
     source = 'comparadolar-proxy';
   }
 
@@ -536,94 +558,73 @@ async function fetchSpotRates(): Promise<{
   let spotUsdBrl: SpotUsdBrlQuote | null = null;
   let spotUsdArs: SpotUsdArsQuote | null = null;
 
-  // Tentativa 1: AwesomeAPI direto (CORS aberto) com USD-BRL e USD-ARS em tempo real
-  try {
-    const data = await fetchJsonStrict<{
-      USDBRL?: {
-        bid?: string;
-        ask?: string;
-        pctChange?: string;
-      };
-      USDARS?: {
-        bid?: string;
-        ask?: string;
-        pctChange?: string;
-      };
-    }>('https://economia.awesomeapi.com.br/json/last/USD-BRL,USD-ARS', 5500);
-
-    if (data.USDBRL?.bid) {
-      const bid = Number.parseFloat(data.USDBRL.bid);
-      const ask = Number.parseFloat(data.USDBRL.ask || String(bid));
-      const pctChange = Number.parseFloat(data.USDBRL.pctChange || '0');
-      if (Number.isFinite(bid) && bid > 1) {
-        spotUsdBrl = {
-          bid,
-          ask: Number.isFinite(ask) ? ask : bid,
-          pctChange: Number.isFinite(pctChange) ? pctChange : 0,
-          updatedAt: new Date().toISOString(),
-          source: 'awesomeapi',
-        };
-      }
-    }
-
-    if (data.USDARS?.bid) {
-      const bid = Number.parseFloat(data.USDARS.bid);
-      const ask = Number.parseFloat(data.USDARS.ask || String(bid));
-      const pctChange = Number.parseFloat(data.USDARS.pctChange || '0');
-      if (Number.isFinite(bid) && bid > 100) {
-        spotUsdArs = {
-          bid,
-          ask: Number.isFinite(ask) ? ask : bid,
-          pctChange: Number.isFinite(pctChange) ? pctChange : 0,
-          updatedAt: new Date().toISOString(),
-          source: 'awesomeapi',
-        };
-      }
-    }
-
-    if (spotUsdBrl && spotUsdArs) {
-      return { spotUsdBrl, spotUsdArs };
-    }
-  } catch {
-    // Segue para tentativa 2
+  interface RawSpotPair {
+    bid?: string;
+    ask?: string;
+    mid?: string;
+    pctChange?: string;
+    timestamp?: string | number;
+    source?: 'yahoo' | 'awesomeapi';
   }
 
-  // Tentativa 2: Proxy serverless /api/usdbrl
-  try {
-    const data = await fetchJsonStrict<{
-      USDBRL?: { bid?: string; ask?: string; pctChange?: string };
-      USDARS?: { bid?: string; ask?: string; pctChange?: string };
-      rates?: { BRL?: number; ARS?: number };
-    }>('/api/usdbrl', 5500);
+  const parsePair = (
+    pair: RawSpotPair | undefined,
+    minValid: number,
+    defaultSource: 'yahoo' | 'awesomeapi'
+  ): SpotUsdBrlQuote | null => {
+    if (!pair) return null;
+    const midParsed = pair.mid ? Number.parseFloat(pair.mid) : NaN;
+    const bidParsed = pair.bid ? Number.parseFloat(pair.bid) : NaN;
+    const askParsed = pair.ask ? Number.parseFloat(pair.ask) : NaN;
 
-    if (data.USDBRL?.bid && !spotUsdBrl) {
-      const bid = Number.parseFloat(data.USDBRL.bid);
-      const ask = Number.parseFloat(data.USDBRL.ask || String(bid));
-      const pctChange = Number.parseFloat(data.USDBRL.pctChange || '0');
-      if (Number.isFinite(bid) && bid > 1) {
-        spotUsdBrl = {
-          bid,
-          ask: Number.isFinite(ask) ? ask : bid,
-          pctChange: Number.isFinite(pctChange) ? pctChange : 0,
-          updatedAt: new Date().toISOString(),
-          source: 'awesomeapi',
-        };
-      }
+    let displayRate = NaN;
+    if (Number.isFinite(midParsed) && midParsed > minValid) {
+      displayRate = midParsed;
+    } else if (
+      Number.isFinite(bidParsed) &&
+      Number.isFinite(askParsed) &&
+      bidParsed > minValid &&
+      askParsed > minValid
+    ) {
+      // Mid-market (média bid/ask) alinha com o valor exibido no Google Finance
+      displayRate = (bidParsed + askParsed) / 2;
+    } else if (Number.isFinite(bidParsed) && bidParsed > minValid) {
+      displayRate = bidParsed;
     }
 
-    if (data.USDARS?.bid && !spotUsdArs) {
-      const bid = Number.parseFloat(data.USDARS.bid);
-      const ask = Number.parseFloat(data.USDARS.ask || String(bid));
-      const pctChange = Number.parseFloat(data.USDARS.pctChange || '0');
-      if (Number.isFinite(bid) && bid > 100) {
-        spotUsdArs = {
-          bid,
-          ask: Number.isFinite(ask) ? ask : bid,
-          pctChange: Number.isFinite(pctChange) ? pctChange : 0,
-          updatedAt: new Date().toISOString(),
-          source: 'awesomeapi',
-        };
-      }
+    if (!Number.isFinite(displayRate) || displayRate <= minValid) {
+      return null;
+    }
+
+    const pctChange = Number.parseFloat(pair.pctChange || '0');
+    return {
+      bid: displayRate,
+      ask: Number.isFinite(askParsed) && askParsed > minValid ? askParsed : displayRate,
+      pctChange: Number.isFinite(pctChange) ? pctChange : 0,
+      updatedAt: parseUnixTimestampIso(pair.timestamp),
+      source: pair.source || defaultSource,
+    };
+  };
+
+  // Tentativa 1 (Prioritária): Proxy serverless /api/usdbrl
+  // Busca Yahoo Finance em tempo real (mid-market idêntico ao Google Finance) sem cache de 5 min
+  try {
+    const data = await fetchJsonStrict<{
+      provider?: 'yahoo' | 'awesomeapi';
+      USDBRL?: RawSpotPair;
+      USDARS?: RawSpotPair;
+      rates?: { BRL?: number; ARS?: number };
+      time_last_update_unix?: number;
+    }>(withCacheBuster('/api/usdbrl'), 6000);
+
+    const defaultSource = data.provider === 'yahoo' ? 'yahoo' : 'awesomeapi';
+
+    if (data.USDBRL && !spotUsdBrl) {
+      spotUsdBrl = parsePair(data.USDBRL, 1, defaultSource);
+    }
+
+    if (data.USDARS && !spotUsdArs) {
+      spotUsdArs = parsePair(data.USDARS, 100, defaultSource);
     }
 
     if (data.rates?.BRL && !spotUsdBrl && data.rates.BRL > 1) {
@@ -631,7 +632,7 @@ async function fetchSpotRates(): Promise<{
         bid: data.rates.BRL,
         ask: data.rates.BRL,
         pctChange: 0,
-        updatedAt: new Date().toISOString(),
+        updatedAt: parseUnixTimestampIso(data.time_last_update_unix),
         source: 'er-api',
       };
     }
@@ -641,9 +642,31 @@ async function fetchSpotRates(): Promise<{
         bid: data.rates.ARS,
         ask: data.rates.ARS,
         pctChange: 0,
-        updatedAt: new Date().toISOString(),
+        updatedAt: parseUnixTimestampIso(data.time_last_update_unix),
         source: 'er-api',
       };
+    }
+
+    if (spotUsdBrl && spotUsdArs) {
+      return { spotUsdBrl, spotUsdArs };
+    }
+  } catch {
+    // Segue para tentativa 2
+  }
+
+  // Tentativa 2: AwesomeAPI direto (CORS aberto) usando média bid/ask
+  try {
+    const data = await fetchJsonStrict<{
+      USDBRL?: RawSpotPair;
+      USDARS?: RawSpotPair;
+    }>('https://economia.awesomeapi.com.br/json/last/USD-BRL,USD-ARS', 5500);
+
+    if (data.USDBRL && !spotUsdBrl) {
+      spotUsdBrl = parsePair(data.USDBRL, 1, 'awesomeapi');
+    }
+
+    if (data.USDARS && !spotUsdArs) {
+      spotUsdArs = parsePair(data.USDARS, 100, 'awesomeapi');
     }
 
     if (spotUsdBrl && spotUsdArs) {
@@ -653,18 +676,18 @@ async function fetchSpotRates(): Promise<{
     // Segue para tentativa 3
   }
 
-  // Tentativa 3: Open ExchangeRate API pública com CORS aberto
+  // Tentativa 3 (Último recurso): Open ExchangeRate API pública (atualização diária)
   try {
-    const er = await fetchJsonStrict<{ rates?: { BRL?: number; ARS?: number } }>(
-      'https://open.er-api.com/v6/latest/USD',
-      5500
-    );
+    const er = await fetchJsonStrict<{
+      rates?: { BRL?: number; ARS?: number };
+      time_last_update_unix?: number;
+    }>('https://open.er-api.com/v6/latest/USD', 5500);
     if (er.rates?.BRL && !spotUsdBrl && er.rates.BRL > 1) {
       spotUsdBrl = {
         bid: er.rates.BRL,
         ask: er.rates.BRL,
         pctChange: 0,
-        updatedAt: new Date().toISOString(),
+        updatedAt: parseUnixTimestampIso(er.time_last_update_unix),
         source: 'er-api',
       };
     }
@@ -673,7 +696,7 @@ async function fetchSpotRates(): Promise<{
         bid: er.rates.ARS,
         ask: er.rates.ARS,
         pctChange: 0,
-        updatedAt: new Date().toISOString(),
+        updatedAt: parseUnixTimestampIso(er.time_last_update_unix),
         source: 'er-api',
       };
     }
@@ -701,27 +724,31 @@ async function fetchPixProvidersWithFallbacks(
     source: 'comparapix-direct' | 'comparapix-proxy' | 'comparapix-cors' | 'criptoya';
   } | null = null;
 
-  // Camada 1: Tentativa Direta na API ComparaPix (CORS aberto para navegadores)
+  // Camada 1 (Prioritária): Rota Proxy (Netlify Function `/api/comparapix` ou Vite Dev/Preview Proxy)
+  // Evita erro de CORS no browser (api.comparapix.ar só permite Origin comparapix.ar)
   try {
     const raw = await fetchJsonStrict<RawComparaPixResponse>(
-      'https://api.comparapix.ar/quotes',
-      5500
+      withCacheBuster('/api/comparapix'),
+      6000
     );
     const parsed = normalizeComparaPix(raw, usdProviders, defaultOficialAsk, defaultCriptoAsk);
     if (parsed.providers.length > 0) {
-      result = { ...parsed, source: 'comparapix-direct' };
+      result = { ...parsed, source: 'comparapix-proxy' };
     }
   } catch {
     // Segue para Camada 2
   }
 
-  // Camada 2: Rota Proxy (Netlify Function `/api/comparapix` ou Vite Dev/Preview Proxy)
+  // Camada 2: Tentativa Direta na API ComparaPix (fallback caso sem proxy)
   if (!result) {
     try {
-      const raw = await fetchJsonStrict<RawComparaPixResponse>('/api/comparapix', 6000);
+      const raw = await fetchJsonStrict<RawComparaPixResponse>(
+        'https://api.comparapix.ar/quotes',
+        5500
+      );
       const parsed = normalizeComparaPix(raw, usdProviders, defaultOficialAsk, defaultCriptoAsk);
       if (parsed.providers.length > 0) {
-        result = { ...parsed, source: 'comparapix-proxy' };
+        result = { ...parsed, source: 'comparapix-direct' };
       }
     } catch {
       // Segue para Camada 3

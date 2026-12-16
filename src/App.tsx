@@ -42,7 +42,7 @@ import type {
 } from './types/finance';
 
 const USER_STATE_KEY = 'pesopix_user_state_v3';
-const LIVE_POLL_INTERVAL_MS = 25_000;
+const LIVE_POLL_INTERVAL_MS = 30_000;
 const HIGH_SPEND_MODAL_THRESHOLD_BRL = 400;
 
 interface BeforeInstallPromptEvent extends Event {
@@ -170,6 +170,7 @@ export const App: React.FC = () => {
   );
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const isRefreshingRef = useRef<boolean>(false);
   const [activeView, setActiveView] = useState<'calculator' | 'buy-usd'>('calculator');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isInstallOpen, setIsInstallOpen] = useState<boolean>(false);
@@ -280,6 +281,10 @@ export const App: React.FC = () => {
 
   const refreshQuotes = useCallback(
     async (silent = false) => {
+      if (isRefreshingRef.current) {
+        return;
+      }
+      isRefreshingRef.current = true;
       setIsRefreshing(true);
       try {
         const fresh = await fetchLiveMarketBundle();
@@ -322,13 +327,14 @@ export const App: React.FC = () => {
           showToast('📡 Sem conexão — usando último cache salvo no celular.');
         }
       } finally {
+        isRefreshingRef.current = false;
         setIsRefreshing(false);
       }
     },
     [showToast]
   );
 
-  // Polling automático rápido (a cada 25s quando visível + ao focar/voltar online)
+  // Polling automático a cada 30s quando visível + ao abrir/recarregar/focar/voltar online
   useEffect(() => {
     void refreshQuotes(true);
 

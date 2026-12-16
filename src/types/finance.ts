@@ -50,7 +50,7 @@ export interface SpotUsdBrlQuote {
   ask: number;
   pctChange: number;
   updatedAt: string;
-  source: 'awesomeapi' | 'er-api' | 'inferred' | 'fallback';
+  source: 'yahoo' | 'awesomeapi' | 'er-api' | 'inferred' | 'fallback';
 }
 
 export type SpotUsdArsQuote = SpotUsdBrlQuote;
