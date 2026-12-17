@@ -558,19 +558,21 @@ async function fetchSpotRates(): Promise<{
   let spotUsdBrl: SpotUsdBrlQuote | null = null;
   let spotUsdArs: SpotUsdArsQuote | null = null;
 
+  type LiveSpotSource = 'fx-idc' | 'wise' | 'yahoo' | 'awesomeapi';
+
   interface RawSpotPair {
     bid?: string;
     ask?: string;
     mid?: string;
     pctChange?: string;
     timestamp?: string | number;
-    source?: 'wise' | 'yahoo' | 'awesomeapi';
+    source?: LiveSpotSource;
   }
 
   const parsePair = (
     pair: RawSpotPair | undefined,
     minValid: number,
-    defaultSource: 'wise' | 'yahoo' | 'awesomeapi'
+    defaultSource: LiveSpotSource
   ): SpotUsdBrlQuote | null => {
     if (!pair) return null;
     const midParsed = pair.mid ? Number.parseFloat(pair.mid) : NaN;
@@ -607,22 +609,24 @@ async function fetchSpotRates(): Promise<{
   };
 
   // Tentativa 1 (Prioritária): Proxy serverless /api/usdbrl
-  // Busca Wise Live Mid-Market (e Yahoo Finance em backup) em tempo real sem cache de 5–10 min
+  // Busca FX_IDC (ICE Data Services — mesma fonte do Google Finance), Yahoo Spark e Wise em tempo real
   try {
     const data = await fetchJsonStrict<{
-      provider?: 'wise' | 'yahoo' | 'awesomeapi';
+      provider?: LiveSpotSource;
       USDBRL?: RawSpotPair;
       USDARS?: RawSpotPair;
       rates?: { BRL?: number; ARS?: number };
       time_last_update_unix?: number;
     }>(withCacheBuster('/api/usdbrl'), 6000);
 
-    const defaultSource: 'wise' | 'yahoo' | 'awesomeapi' =
-      data.provider === 'wise'
-        ? 'wise'
-        : data.provider === 'yahoo'
-          ? 'yahoo'
-          : 'awesomeapi';
+    const defaultSource: LiveSpotSource =
+      data.provider === 'fx-idc'
+        ? 'fx-idc'
+        : data.provider === 'wise'
+          ? 'wise'
+          : data.provider === 'yahoo'
+            ? 'yahoo'
+            : 'awesomeapi';
 
     if (data.USDBRL && !spotUsdBrl) {
       spotUsdBrl = parsePair(data.USDBRL, 1, defaultSource);

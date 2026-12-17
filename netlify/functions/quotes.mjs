@@ -44,12 +44,142 @@ const SIMPLE_UA_HEADERS = {
   'User-Agent': 'Mozilla/5.0',
 };
 
+/**
+ * Nível 1 (Primário): TradingView Scanner FX_IDC (ICE Data Services)
+ * Mesma provedora de dados interbancários (ICE) usada pelo Google Finance.
+ * Roda em CloudFront (sem bloqueio Cloudflare de AWS Lambda) e retorna USD/BRL + USD/ARS em 1 único request.
+ */
+async function fetchTradingViewFxIdc() {
+  const res = await fetch('https://scanner.tradingview.com/forex/scan', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'User-Agent': 'Mozilla/5.0',
+    },
+    body: JSON.stringify({
+      symbols: { tickers: ['FX_IDC:USDBRL', 'FX_IDC:USDARS'] },
+      columns: ['close', 'change', 'bid', 'ask'],
+    }),
+    signal: AbortSignal.timeout(5000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`TradingView FX_IDC HTTP ${res.status}`);
+  }
+
+  const json = await res.json();
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  const nowSec = String(Math.floor(Date.now() / 1000));
+
+  let USDBRL = null;
+  let USDARS = null;
+
+  for (const row of rows) {
+    const [close, change, bid, ask] = Array.isArray(row?.d) ? row.d : [];
+    const closeNum = Number(close);
+    const bidNum = Number(bid);
+    const askNum = Number(ask);
+    const pctNum = Number(change);
+
+    const mid =
+      Number.isFinite(closeNum) && closeNum > 0
+        ? closeNum
+        : Number.isFinite(bidNum) && Number.isFinite(askNum) && bidNum > 0 && askNum > 0
+          ? (bidNum + askNum) / 2
+          : NaN;
+
+    if (!Number.isFinite(mid) || mid <= 0) continue;
+
+    const quote = {
+      bid: String(Number.isFinite(bidNum) && bidNum > 0 ? bidNum : mid),
+      ask: String(Number.isFinite(askNum) && askNum > 0 ? askNum : mid),
+      mid: String(mid),
+      pctChange: Number.isFinite(pctNum) ? pctNum.toFixed(4) : '0',
+      timestamp: nowSec,
+      source: 'fx-idc',
+    };
+
+    if (row.s === 'FX_IDC:USDBRL' && mid > 1) {
+      USDBRL = quote;
+    } else if (row.s === 'FX_IDC:USDARS' && mid > 100) {
+      USDARS = quote;
+    }
+  }
+
+  return { USDBRL, USDARS };
+}
+
+/**
+ * Nível 2 (Backup em tempo real): Yahoo Finance Spark (1 único request para BRL=X e ARS=X)
+ */
+async function fetchYahooSpark() {
+  const res = await fetch(
+    'https://query2.finance.yahoo.com/v8/finance/spark?symbols=BRL=X,ARS=X&range=1d&interval=1m',
+    {
+      cache: 'no-store',
+      headers: SIMPLE_UA_HEADERS,
+      signal: AbortSignal.timeout(5000),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`Yahoo Spark HTTP ${res.status}`);
+  }
+
+  const json = await res.json();
+
+  const extract = (entry, minValid) => {
+    if (!entry || !Array.isArray(entry.close)) return null;
+    // Pega o último valor numérico não-nulo do array close
+    let lastPrice = NaN;
+    let lastTs = 0;
+    for (let i = entry.close.length - 1; i >= 0; i--) {
+      const val = Number(entry.close[i]);
+      if (Number.isFinite(val) && val > minValid) {
+        lastPrice = val;
+        lastTs = Number(entry.timestamp?.[i] || 0);
+        break;
+      }
+    }
+    if (!Number.isFinite(lastPrice) || lastPrice <= minValid) return null;
+
+    const prevClose = Number(entry.chartPreviousClose ?? entry.previousClose ?? 0);
+    const pctChange =
+      Number.isFinite(prevClose) && prevClose > 0
+        ? ((lastPrice - prevClose) / prevClose) * 100
+        : 0;
+    const ts =
+      Number.isFinite(lastTs) && lastTs > 1_000_000_000
+        ? String(Math.floor(lastTs))
+        : String(Math.floor(Date.now() / 1000));
+
+    return {
+      bid: String(lastPrice),
+      ask: String(lastPrice),
+      mid: String(lastPrice),
+      pctChange: pctChange.toFixed(4),
+      timestamp: ts,
+      source: 'yahoo',
+    };
+  };
+
+  return {
+    USDBRL: extract(json?.['BRL=X'], 1),
+    USDARS: extract(json?.['ARS=X'], 100),
+  };
+}
+
+/**
+ * Nível 3 (Backup em tempo real): Wise Live Mid-Market
+ */
 async function fetchWisePair(targetCurrency) {
   const url = `https://wise.com/rates/live?source=USD&target=${targetCurrency}`;
   const res = await fetch(url, {
     cache: 'no-store',
     headers: SIMPLE_UA_HEADERS,
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(4500),
   });
 
   if (!res.ok) {
@@ -78,85 +208,57 @@ async function fetchWisePair(targetCurrency) {
   };
 }
 
-async function fetchYahooPair(symbol, host = 'query2.finance.yahoo.com') {
-  const url = `https://${host}/v8/finance/chart/${symbol}?interval=1m&range=1d`;
-
-  const res = await fetch(url, {
-    cache: 'no-store',
-    headers: SIMPLE_UA_HEADERS,
-    signal: AbortSignal.timeout(5000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Yahoo ${symbol} HTTP ${res.status}`);
-  }
-
-  const json = await res.json();
-  const meta = json?.chart?.result?.[0]?.meta;
-  const price = Number(meta?.regularMarketPrice);
-
-  if (!Number.isFinite(price) || price <= 0) {
-    throw new Error(`Yahoo ${symbol} invalid price`);
-  }
-
-  const prevClose = Number(meta?.chartPreviousClose ?? meta?.previousClose ?? 0);
-  const pctChange =
-    Number.isFinite(prevClose) && prevClose > 0
-      ? ((price - prevClose) / prevClose) * 100
-      : 0;
-  const marketTimeSec = Number(meta?.regularMarketTime);
-  const timestamp =
-    Number.isFinite(marketTimeSec) && marketTimeSec > 0
-      ? String(Math.floor(marketTimeSec))
-      : String(Math.floor(Date.now() / 1000));
-
-  return {
-    bid: String(price),
-    ask: String(price),
-    mid: String(price),
-    pctChange: pctChange.toFixed(4),
-    timestamp,
-    source: 'yahoo',
-  };
-}
-
 async function handleSpotUsdBrlArs() {
-  // Nível 1 (Primário): Wise Live Mid-Market (tempo real, DYNAMIC, sem cache e sem 429)
-  const [wiseBrlRes, wiseArsRes] = await Promise.allSettled([
-    fetchWisePair('BRL'),
-    fetchWisePair('ARS'),
-  ]);
+  let USDBRL = null;
+  let USDARS = null;
 
-  let USDBRL = wiseBrlRes.status === 'fulfilled' ? wiseBrlRes.value : null;
-  let USDARS = wiseArsRes.status === 'fulfilled' ? wiseArsRes.value : null;
+  // Nível 1: TradingView FX_IDC (ICE Data Services — mesma fonte do Google Finance)
+  try {
+    const tv = await fetchTradingViewFxIdc();
+    USDBRL = tv.USDBRL;
+    USDARS = tv.USDARS;
+  } catch {
+    // Segue para Nível 2
+  }
 
-  // Nível 2 (Backup em tempo real): Yahoo Finance em hosts separados (query2 / query1)
+  // Nível 2: Yahoo Finance Spark (1 request para ambos os pares)
   if (!USDBRL || !USDARS) {
-    const yahooCalls = [];
+    try {
+      const yh = await fetchYahooSpark();
+      if (!USDBRL && yh.USDBRL) USDBRL = yh.USDBRL;
+      if (!USDARS && yh.USDARS) USDARS = yh.USDARS;
+    } catch {
+      // Segue para Nível 3
+    }
+  }
+
+  // Nível 3: Wise Live Mid-Market
+  if (!USDBRL || !USDARS) {
+    const calls = [];
     if (!USDBRL) {
-      yahooCalls.push(
-        fetchYahooPair('BRL=X', 'query2.finance.yahoo.com').then((v) => {
+      calls.push(
+        fetchWisePair('BRL').then((v) => {
           USDBRL = v;
         })
       );
     }
     if (!USDARS) {
-      yahooCalls.push(
-        fetchYahooPair('ARS=X', 'query1.finance.yahoo.com').then((v) => {
+      calls.push(
+        fetchWisePair('ARS').then((v) => {
           USDARS = v;
         })
       );
     }
-    await Promise.allSettled(yahooCalls);
+    await Promise.allSettled(calls);
   }
 
-  // Nível 3 (Fallback secundário): AwesomeAPI (usando mid-market)
+  // Nível 4: AwesomeAPI (fallback secundário caso todas as fontes real-time falhem)
   if (!USDBRL || !USDARS) {
     try {
       const awRes = await fetch(SOURCES.usdbrl.url, {
         cache: 'no-store',
         headers: SOURCES.usdbrl.headers,
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(5000),
       });
       if (awRes.ok) {
         const awData = await awRes.json();
@@ -188,7 +290,7 @@ async function handleSpotUsdBrlArs() {
         }
       }
     } catch {
-      // Segue para fallback de emergência se necessário
+      // Segue para último recurso
     }
   }
 
@@ -210,12 +312,12 @@ async function handleSpotUsdBrlArs() {
     };
   }
 
-  // Nível 4 (Último recurso): open.er-api.com (atualização diária)
+  // Nível 5 (Último recurso): open.er-api.com (atualização diária)
   try {
     const fbRes = await fetch(SOURCES.usdbrl.fallbackUrl, {
       cache: 'no-store',
       headers: SOURCES.usdbrl.headers,
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(5500),
     });
     if (fbRes.ok) {
       const fbBody = await fbRes.text();

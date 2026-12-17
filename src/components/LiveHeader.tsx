@@ -226,7 +226,7 @@ export const LiveHeader: React.FC<LiveHeaderProps> = ({
           {/* Identificador Google Câmbio */}
           <div
             className="flex items-center gap-1.5 shrink-0"
-            title="Cotações de referência comercial em tempo real (Google Finance / AwesomeAPI)"
+            title={`Cotações comerciais em tempo real (${spotUsdBrl?.source || 'fx-idc'} • ${formatRelativeTime(spotUsdBrl?.updatedAt ?? fetchedAt)})`}
           >
             <GoogleGIcon className="h-3.5 w-3.5 shrink-0" />
             <span className="text-[10.5px] sm:text-[11px] font-bold text-[var(--text-secondary)] tracking-tight">
