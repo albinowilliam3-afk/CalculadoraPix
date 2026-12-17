@@ -596,7 +596,8 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
           >
             {activePresets.map((preset) => {
               const isActive =
-                currentInputValue.replace('.', ',') === preset.value.replace('.', ',');
+                parseFlexibleDecimal(currentInputValue) ===
+                parseFlexibleDecimal(preset.value);
               return (
                 <button
                   key={preset.value}

@@ -89,16 +89,54 @@ export function parseFlexibleDecimal(raw: string): number {
       normalized = cleaned.replace(',', '.');
     }
   } else if (lastDot > -1) {
-    // Apenas ponto: se houver múltiplos pontos, remove milhares
-    const parts = cleaned.split('.');
-    if (parts.length > 2) {
-      const dec = parts.pop();
-      normalized = `${parts.join('')}.${dec}`;
+    // Apenas ponto: padrão de milhar brasileiro/argentino (ex: "1.000", "10.000", "1.250.000")
+    if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+      normalized = cleaned.replace(/\./g, '');
+    } else {
+      // Múltiplos pontos com decimal no final (ex: "1.000.50") -> remove milhares
+      const parts = cleaned.split('.');
+      if (parts.length > 2) {
+        const dec = parts.pop();
+        normalized = `${parts.join('')}.${dec}`;
+      }
     }
   }
 
   const parsed = Number.parseFloat(normalized);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+/**
+ * Formata automaticamente separadores de milhar com ponto enquanto o usuário digita
+ * (ex: "1000" -> "1.000", "10000" -> "10.000", "10000,5" -> "10.000,5").
+ * A vírgula continua sendo colocada à parte pelo usuário para os centavos.
+ */
+export function formatLiveGroupedInput(raw: string, maxDecimals = 2): string {
+  if (!raw) return '';
+  // Remove tudo que não for dígito ou vírgula (pontos anteriores são recalculados como milhar)
+  const stripped = raw.replace(/[^\d,]/g, '');
+  if (!stripped) return '';
+
+  const firstComma = stripped.indexOf(',');
+  const hasComma = firstComma !== -1;
+  let intPart = hasComma ? stripped.slice(0, firstComma) : stripped;
+  let decPart = hasComma ? stripped.slice(firstComma + 1).replace(/,/g, '') : '';
+
+  if (maxDecimals >= 0 && decPart.length > maxDecimals) {
+    decPart = decPart.slice(0, maxDecimals);
+  }
+
+  // Normaliza zeros à esquerda mantendo "0" quando há vírgula (ex: ",5" -> "0,5")
+  intPart = intPart.replace(/^0+(?=\d)/, '');
+  if (!intPart && hasComma) {
+    intPart = '0';
+  }
+  if (intPart.length > 10) {
+    intPart = intPart.slice(0, 10);
+  }
+
+  const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return hasComma ? `${groupedInt},${decPart}` : groupedInt;
 }
 
 export function formatRelativeTime(isoString: string | null): string {

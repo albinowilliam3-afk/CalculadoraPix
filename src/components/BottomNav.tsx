@@ -19,10 +19,16 @@ export const APP_TABS: Array<{
 interface BottomNavProps {
   active: AppTab;
   tripCount: number;
+  hasSpendingAlert?: boolean;
   onChange: (tab: AppTab) => void;
 }
 
-export const BottomNav: React.FC<BottomNavProps> = ({ active, tripCount, onChange }) => (
+export const BottomNav: React.FC<BottomNavProps> = ({
+  active,
+  tripCount,
+  hasSpendingAlert = false,
+  onChange,
+}) => (
   <nav
     aria-label="Navegação principal"
     style={{ backgroundColor: 'var(--bg-header)' }}
@@ -45,9 +51,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({ active, tripCount, onChang
             >
               <span className="relative">
                 <Icon className={`h-5 w-5 ${isActive ? 'stroke-[2.4]' : ''}`} />
-                {id === 'trip' && tripCount > 0 && (
-                  <span className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-emerald-500 px-1 text-center text-[9px] font-black leading-4 text-white">
-                    {tripCount > 99 ? '99+' : tripCount}
+                {id === 'trip' && (hasSpendingAlert || tripCount > 0) && (
+                  <span
+                    className={`absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full px-1 text-center text-[9px] font-black leading-4 text-white ${
+                      hasSpendingAlert ? 'bg-rose-500 animate-pulse' : 'bg-emerald-500'
+                    }`}
+                  >
+                    {hasSpendingAlert ? '!' : tripCount > 99 ? '99+' : tripCount}
                   </span>
                 )}
               </span>

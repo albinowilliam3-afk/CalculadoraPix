@@ -12,9 +12,14 @@ import {
   formatArs,
   formatBrl,
   formatEur,
+  formatLiveGroupedInput,
   formatUsd,
   parseFlexibleDecimal,
 } from '../src/lib/formatters.ts';
+import {
+  createDefaultTripBook,
+  evaluateTripSpendingAlerts,
+} from '../src/lib/trip.ts';
 
 test('calculateDualCardQuotes computes Method A and Method B consistently', () => {
   const quotes = calculateDualCardQuotes({
@@ -127,4 +132,56 @@ test('formatters and parseFlexibleDecimal handle Brazilian/Argentine formats', (
   assert.ok(formatBrl(100.5).includes('100,50'));
   assert.ok(formatEur(31.45).includes('31,45'));
   assert.ok(formatUsd(20).includes('20.00'));
+
+  // Agrupamento automático de milhar ao digitar (1000 -> 1.000, 10000 -> 10.000)
+  assert.equal(formatLiveGroupedInput('1000'), '1.000');
+  assert.equal(formatLiveGroupedInput('10000'), '10.000');
+  assert.equal(formatLiveGroupedInput('100000'), '100.000');
+  assert.equal(formatLiveGroupedInput('10000,5'), '10.000,5');
+  assert.equal(formatLiveGroupedInput('10000,50'), '10.000,50');
+  assert.equal(formatLiveGroupedInput('1.000,'), '1.000,');
+  assert.equal(formatLiveGroupedInput(',5'), '0,5');
+  assert.equal(parseFlexibleDecimal('1.000'), 1000);
+  assert.equal(parseFlexibleDecimal('10.000'), 10000);
+  assert.equal(parseFlexibleDecimal('100.000'), 100000);
+  assert.equal(parseFlexibleDecimal('1.250.000'), 1250000);
+  assert.equal(parseFlexibleDecimal('10.000,50'), 10000.5);
+});
+
+test('evaluateTripSpendingAlerts triggers when FX rise pushes ARS total above limit without new purchases', () => {
+  const trip = createDefaultTripBook('Teste Alerta');
+  trip.spendingAlerts = {
+    arsLimitArs: 100000,
+    arsLimitUsd: 100,
+    brlLimitBrl: null,
+    brlLimitUsd: null,
+  };
+  // Comprou US$ 60 quando dólar estava a $ 1.600 = $ 96.000 (abaixo do limite de 100k)
+  trip.expenses.push({
+    id: 'e1',
+    createdAt: new Date().toISOString(),
+    description: 'Jantar',
+    category: 'comida',
+    accountType: 'ars',
+    originalCurrency: 'USD',
+    originalAmount: 60,
+    usdLocked: 60,
+    brl: 340,
+    ars: 96000,
+    usd: 60,
+    methodKind: 'card',
+    methodLabel: 'Ualá',
+    rate: 282,
+    cardArsEquivalent: null,
+  });
+
+  // Com dólar a $ 1.600 -> $ 96.000 (ainda não dispara)
+  assert.equal(evaluateTripSpendingAlerts(trip, 1600, 6.0).length, 0);
+
+  // Dólar sobe para $ 1.850 -> US$ 60 vira $ 111.000 -> alerta dispara por alta da cotação!
+  const fired = evaluateTripSpendingAlerts(trip, 1850, 6.0);
+  assert.equal(fired.length, 1);
+  assert.equal(fired[0].id, 'ars-ars');
+  assert.equal(fired[0].currentValue, 111000);
+  assert.equal(fired[0].causedByFxRise, true);
 });

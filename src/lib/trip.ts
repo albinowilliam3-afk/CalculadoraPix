@@ -131,6 +131,34 @@ export interface TripExpense {
   cardArsEquivalent: number | null;
 }
 
+export interface TripSpendingAlerts {
+  /** Limite na Conta em Pesos em ARS (atualiza ao vivo conforme a cotação do banco sobe/desce) */
+  arsLimitArs: number | null;
+  /** Limite na Conta em Pesos em US$ (fatura em dólar) */
+  arsLimitUsd: number | null;
+  /** Limite na Conta em Reais em BRL (atualiza ao vivo conforme o dólar + IOF sobe/desce) */
+  brlLimitBrl: number | null;
+  /** Limite na Conta em Reais em US$ (equivalente em dólar) */
+  brlLimitUsd: number | null;
+}
+
+export const DEFAULT_SPENDING_ALERTS: TripSpendingAlerts = {
+  arsLimitArs: null,
+  arsLimitUsd: null,
+  brlLimitBrl: null,
+  brlLimitUsd: null,
+};
+
+export interface TriggeredSpendingAlert {
+  id: 'ars-ars' | 'ars-usd' | 'brl-brl' | 'brl-usd';
+  accountType: TripAccountType;
+  currency: 'ARS' | 'BRL' | 'USD';
+  currentValue: number;
+  limitValue: number;
+  /** Se o estouro aconteceu mesmo sem novos gastos (por causa da alta do dólar desde a compra) */
+  causedByFxRise: boolean;
+}
+
 export interface TripBook {
   id: string;
   name: string;
@@ -141,6 +169,8 @@ export interface TripBook {
   brlProfileId: BrlProfileId;
   budgetArs: number | null;
   budgetBrl: number | null;
+  /** Alertas automáticos de limite de gasto (em moeda da conta ou em dólar) */
+  spendingAlerts?: TripSpendingAlerts;
   /** Quantidade opcional de dias da viagem para calcular meta diária */
   days: number | null;
   /** Nomes das 2 pessoas para rachar gastos (ex: ['Eu', 'David']) */
@@ -177,6 +207,7 @@ export function createDefaultTripBook(
     brlProfileId,
     budgetArs: null,
     budgetBrl: null,
+    spendingAlerts: { ...DEFAULT_SPENDING_ALERTS },
     days: null,
     participants: ['Eu', 'Parceiro(a)'],
     expenses: [],
@@ -306,6 +337,87 @@ export function getExpenseLiveBrl(
     return expense.usdLocked * liveUsdBrlEffective;
   }
   return expense.brl;
+}
+
+/**
+ * Avalia em tempo real se algum limite de gasto (em ARS, BRL ou USD) foi cruzado.
+ * Como os totais em ARS e BRL usam a cotação ao vivo, o alerta dispara automaticamente
+ * se o dólar subir e empurrar a conta acima do teto, mesmo sem registrar novas compras.
+ */
+export function evaluateTripSpendingAlerts(
+  trip: TripBook,
+  liveBankAsk: number,
+  liveUsdBrlEffective: number
+): TriggeredSpendingAlert[] {
+  const alerts = trip.spendingAlerts;
+  if (!alerts) return [];
+
+  let liveArs = 0;
+  let purchaseArs = 0;
+  let arsUsd = 0;
+  let liveBrl = 0;
+  let purchaseBrl = 0;
+  let brlUsd = 0;
+
+  for (const e of trip.expenses) {
+    if (e.accountType === 'ars') {
+      liveArs += getExpenseLiveArs(e, liveBankAsk);
+      purchaseArs += e.ars;
+      if (e.usdLocked && e.usdLocked > 0) arsUsd += e.usdLocked;
+    } else {
+      liveBrl += getExpenseLiveBrl(e, liveUsdBrlEffective);
+      purchaseBrl += e.brl;
+      if (e.usdLocked && e.usdLocked > 0) brlUsd += e.usdLocked;
+    }
+  }
+
+  const triggered: TriggeredSpendingAlert[] = [];
+
+  if (alerts.arsLimitArs && alerts.arsLimitArs > 0 && liveArs >= alerts.arsLimitArs) {
+    triggered.push({
+      id: 'ars-ars',
+      accountType: 'ars',
+      currency: 'ARS',
+      currentValue: liveArs,
+      limitValue: alerts.arsLimitArs,
+      causedByFxRise: purchaseArs < alerts.arsLimitArs && liveArs >= alerts.arsLimitArs,
+    });
+  }
+
+  if (alerts.arsLimitUsd && alerts.arsLimitUsd > 0 && arsUsd >= alerts.arsLimitUsd) {
+    triggered.push({
+      id: 'ars-usd',
+      accountType: 'ars',
+      currency: 'USD',
+      currentValue: arsUsd,
+      limitValue: alerts.arsLimitUsd,
+      causedByFxRise: false,
+    });
+  }
+
+  if (alerts.brlLimitBrl && alerts.brlLimitBrl > 0 && liveBrl >= alerts.brlLimitBrl) {
+    triggered.push({
+      id: 'brl-brl',
+      accountType: 'brl',
+      currency: 'BRL',
+      currentValue: liveBrl,
+      limitValue: alerts.brlLimitBrl,
+      causedByFxRise: purchaseBrl < alerts.brlLimitBrl && liveBrl >= alerts.brlLimitBrl,
+    });
+  }
+
+  if (alerts.brlLimitUsd && alerts.brlLimitUsd > 0 && brlUsd >= alerts.brlLimitUsd) {
+    triggered.push({
+      id: 'brl-usd',
+      accountType: 'brl',
+      currency: 'USD',
+      currentValue: brlUsd,
+      limitValue: alerts.brlLimitUsd,
+      causedByFxRise: false,
+    });
+  }
+
+  return triggered;
 }
 
 export function exportTripsBackupJson(store: TripsStore): string {

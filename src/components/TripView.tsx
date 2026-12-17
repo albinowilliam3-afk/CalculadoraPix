@@ -1,5 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Bell,
+  BellRing,
   Calendar,
   Check,
   ChevronDown,
@@ -20,6 +23,7 @@ import { EMPIRICAL_EUR_TO_USD_CARD_RATE, roundUp2Decimals } from '../lib/calcula
 import {
   formatArs,
   formatBrl,
+  formatLiveGroupedInput,
   formatPct,
   formatUsd,
   parseFlexibleDecimal,
@@ -28,6 +32,7 @@ import {
   BRL_ACCOUNT_PROFILES,
   buildTripWhatsAppSummary,
   computeBrlEffectiveUsdRate,
+  DEFAULT_SPENDING_ALERTS,
   EXPENSE_CATEGORIES,
   expensesToCsv,
   exportTripsBackupJson,
@@ -39,9 +44,11 @@ import {
   type ExpenseCategory,
   type ExpenseCurrency,
   type ExpensePayer,
+  type TriggeredSpendingAlert,
   type TripAccountType,
   type TripBook,
   type TripExpense,
+  type TripSpendingAlerts,
   type TripsStore,
 } from '../lib/trip';
 import type { UsdProviderQuote } from '../types/finance';
@@ -55,6 +62,7 @@ interface TripViewProps {
   spotUsdArs: number;
   usdBrlBandeira: number;
   liveEurToUsd?: number;
+  triggeredAlerts?: TriggeredSpendingAlert[];
   onSelectTrip: (tripId: string) => void;
   onCreateTrip: (name: string, days?: number | null) => void;
   onDeleteTrip: (tripId: string) => void;
@@ -62,6 +70,7 @@ interface TripViewProps {
   onUpdateTripBank: (bankSlug: string) => void;
   onUpdateTripBrlProfile: (profileId: BrlProfileId) => void;
   onUpdateTripMeta: (patch: { days?: number | null; participants?: [string, string] }) => void;
+  onUpdateSpendingAlerts: (alerts: TripSpendingAlerts) => void;
   onAddExpense: (expense: Omit<TripExpense, 'id' | 'createdAt'>) => void;
   onDeleteExpense: (id: string) => void;
   onClearAccountExpenses: (accountType: TripAccountType) => void;
@@ -94,6 +103,7 @@ export const TripView: React.FC<TripViewProps> = ({
   spotUsdArs,
   usdBrlBandeira,
   liveEurToUsd,
+  triggeredAlerts = [],
   onSelectTrip,
   onCreateTrip,
   onDeleteTrip,
@@ -101,6 +111,7 @@ export const TripView: React.FC<TripViewProps> = ({
   onUpdateTripBank,
   onUpdateTripBrlProfile,
   onUpdateTripMeta,
+  onUpdateSpendingAlerts,
   onAddExpense,
   onDeleteExpense,
   onClearAccountExpenses,
@@ -119,6 +130,9 @@ export const TripView: React.FC<TripViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isAccountConfigOpen, setIsAccountConfigOpen] = useState(false);
+  const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
+  const [alertLocalLimitInput, setAlertLocalLimitInput] = useState('');
+  const [alertUsdLimitInput, setAlertUsdLimitInput] = useState('');
   const [isBudgetEditing, setIsBudgetEditing] = useState(false);
   const [budgetInput, setBudgetInput] = useState('');
   const [daysInput, setDaysInput] = useState(activeTrip.days ? String(activeTrip.days) : '');
@@ -302,6 +316,50 @@ export const TripView: React.FC<TripViewProps> = ({
     brlTotals.paidByPartner,
     participants,
   ]);
+
+  const activeSpendingAlerts = activeTrip.spendingAlerts || DEFAULT_SPENDING_ALERTS;
+  const activeAccountAlerts = triggeredAlerts.filter((a) => a.accountType === accountTab);
+  const hasActiveAccountAlertConfig =
+    accountTab === 'ars'
+      ? Boolean(activeSpendingAlerts.arsLimitArs || activeSpendingAlerts.arsLimitUsd)
+      : Boolean(activeSpendingAlerts.brlLimitBrl || activeSpendingAlerts.brlLimitUsd);
+
+  const openAlertModal = () => {
+    const localVal =
+      accountTab === 'ars'
+        ? activeSpendingAlerts.arsLimitArs
+        : activeSpendingAlerts.brlLimitBrl;
+    const usdVal =
+      accountTab === 'ars'
+        ? activeSpendingAlerts.arsLimitUsd
+        : activeSpendingAlerts.brlLimitUsd;
+    setAlertLocalLimitInput(
+      localVal ? formatLiveGroupedInput(String(localVal).replace('.', ',')) : ''
+    );
+    setAlertUsdLimitInput(
+      usdVal ? formatLiveGroupedInput(String(usdVal).replace('.', ',')) : ''
+    );
+    setIsAlertModalOpen(true);
+  };
+
+  const handleSaveSpendingAlerts = () => {
+    const localNum = parseFlexibleDecimal(alertLocalLimitInput);
+    const usdNum = parseFlexibleDecimal(alertUsdLimitInput);
+    if (accountTab === 'ars') {
+      onUpdateSpendingAlerts({
+        ...activeSpendingAlerts,
+        arsLimitArs: localNum > 0 ? localNum : null,
+        arsLimitUsd: usdNum > 0 ? usdNum : null,
+      });
+    } else {
+      onUpdateSpendingAlerts({
+        ...activeSpendingAlerts,
+        brlLimitBrl: localNum > 0 ? localNum : null,
+        brlLimitUsd: usdNum > 0 ? usdNum : null,
+      });
+    }
+    setIsAlertModalOpen(false);
+  };
 
   const openAddModal = () => {
     setAddCurrency(accountTab === 'ars' ? 'BRL' : 'ARS');
@@ -576,6 +634,42 @@ export const TripView: React.FC<TripViewProps> = ({
         </button>
       </div>
 
+      {/* Banner de Alerta de Limite de Gastos (dispara inclusive se a cotação subir!) */}
+      {activeAccountAlerts.length > 0 && (
+        <div
+          role="alert"
+          className="space-y-1.5 rounded-[22px] border border-rose-500/40 bg-rose-500/12 p-3.5 text-xs font-bold text-rose-600 dark:text-rose-300"
+        >
+          {activeAccountAlerts.map((al) => {
+            const fmtVal = (v: number) =>
+              al.currency === 'ARS'
+                ? `$ ${formatArs(v, 0)}`
+                : al.currency === 'BRL'
+                  ? `R$ ${formatBrl(v)}`
+                  : `US$ ${formatUsd(v)}`;
+            return (
+              <div key={al.id} className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                  <span>
+                    <strong>Limite atingido ({al.currency}):</strong> {fmtVal(al.currentValue)} /{' '}
+                    {fmtVal(al.limitValue)}
+                    {al.causedByFxRise ? ' — cruzou pela alta da cotação!' : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={openAlertModal}
+                  className="shrink-0 rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-extrabold text-white"
+                >
+                  Ajustar
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Card Hero da Conta Ativa */}
       {accountTab === 'ars' ? (
         <div className="neobank-virtual-card rounded-[28px] p-5">
@@ -599,16 +693,37 @@ export const TripView: React.FC<TripViewProps> = ({
                 {arsTotals.totalUsdLocked === 0 && arsTotals.fixedArs === 0 && 'Nenhum gasto ainda'}
               </p>
             </div>
-            {arsExpenses.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleShareWhatsApp}
-                aria-label="Compartilhar resumo no WhatsApp"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-md active:scale-95"
+                onClick={openAlertModal}
+                aria-label="Configurar alerta de limite de gastos"
+                className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-[11px] font-extrabold backdrop-blur-md active:scale-95 ${
+                  activeAccountAlerts.length > 0
+                    ? 'bg-rose-500 text-white animate-pulse'
+                    : hasActiveAccountAlertConfig
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-white/20 text-white'
+                }`}
               >
-                <Share2 className="h-4 w-4" />
+                {hasActiveAccountAlertConfig ? (
+                  <BellRing className="h-3.5 w-3.5" />
+                ) : (
+                  <Bell className="h-3.5 w-3.5" />
+                )}
+                <span>Alerta</span>
               </button>
-            )}
+              {arsExpenses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleShareWhatsApp}
+                  aria-label="Compartilhar resumo no WhatsApp"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-md active:scale-95"
+                >
+                  <Share2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           <button
@@ -660,8 +775,8 @@ export const TripView: React.FC<TripViewProps> = ({
                     type="text"
                     inputMode="decimal"
                     value={budgetInput}
-                    onChange={(e) => setBudgetInput(e.target.value)}
-                    placeholder="Orçamento em ARS (ex: 500000)"
+                    onChange={(e) => setBudgetInput(formatLiveGroupedInput(e.target.value))}
+                    placeholder="Orçamento em ARS (ex: 500.000)"
                     className="min-h-[38px] flex-1 rounded-xl bg-white/95 px-3 text-xs font-bold text-slate-900 outline-none"
                   />
                   <input
@@ -784,16 +899,37 @@ export const TripView: React.FC<TripViewProps> = ({
                 {brlTotals.totalUsdLocked === 0 && brlTotals.fixedBrl === 0 && 'Nenhum gasto ainda'}
               </p>
             </div>
-            {brlExpenses.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleShareWhatsApp}
-                aria-label="Compartilhar resumo no WhatsApp"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-md active:scale-95"
+                onClick={openAlertModal}
+                aria-label="Configurar alerta de limite de gastos"
+                className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-[11px] font-extrabold backdrop-blur-md active:scale-95 ${
+                  activeAccountAlerts.length > 0
+                    ? 'bg-rose-500 text-white animate-pulse'
+                    : hasActiveAccountAlertConfig
+                      ? 'bg-lime-300 text-slate-950'
+                      : 'bg-white/20 text-white'
+                }`}
               >
-                <Share2 className="h-4 w-4" />
+                {hasActiveAccountAlertConfig ? (
+                  <BellRing className="h-3.5 w-3.5" />
+                ) : (
+                  <Bell className="h-3.5 w-3.5" />
+                )}
+                <span>Alerta</span>
               </button>
-            )}
+              {brlExpenses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleShareWhatsApp}
+                  aria-label="Compartilhar resumo no WhatsApp"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-md active:scale-95"
+                >
+                  <Share2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           <button
@@ -838,8 +974,8 @@ export const TripView: React.FC<TripViewProps> = ({
                     type="text"
                     inputMode="decimal"
                     value={budgetInput}
-                    onChange={(e) => setBudgetInput(e.target.value)}
-                    placeholder="Orçamento em R$ (ex: 3000)"
+                    onChange={(e) => setBudgetInput(formatLiveGroupedInput(e.target.value))}
+                    placeholder="Orçamento em R$ (ex: 3.000)"
                     className="min-h-[38px] flex-1 rounded-xl bg-white/95 px-3 text-xs font-bold text-slate-900 outline-none"
                   />
                   <input
@@ -1529,8 +1665,8 @@ export const TripView: React.FC<TripViewProps> = ({
               type="text"
               inputMode="decimal"
               value={addAmountInput}
-              onChange={(e) => setAddAmountInput(e.target.value)}
-              placeholder={addCurrency === 'ARS' ? 'Ex.: 45000' : 'Ex.: 150,00'}
+              onChange={(e) => setAddAmountInput(formatLiveGroupedInput(e.target.value))}
+              placeholder={addCurrency === 'ARS' ? 'Ex.: 45.000' : 'Ex.: 1.500,00'}
               className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-lg font-black outline-none"
             />
 
@@ -1633,6 +1769,112 @@ export const TripView: React.FC<TripViewProps> = ({
             >
               <Check className="h-4 w-4" /> Salvar na conta
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Configurar Alertas de Limite de Gastos */}
+      {isAlertModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
+          onClick={() => setIsAlertModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Alerta de limite de gastos"
+            onClick={(e) => e.stopPropagation()}
+            className="bank-surface w-full max-w-lg rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black">
+                  🔔 Alerta de gastos ({accountTab === 'ars' ? 'Pesos' : 'Reais'})
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Avisa automaticamente se você cruzar o limite — inclusive se o dólar subir sem
+                  novas compras
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAlertModalOpen(false)}
+                aria-label="Fechar"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <label
+              className="block text-xs font-bold text-[var(--text-secondary)]"
+              htmlFor="spending-alert-local"
+            >
+              {accountTab === 'ars'
+                ? 'Avisar se o total em Pesos cruzar ($ ARS — sensível à cotação)'
+                : 'Avisar se o total em Reais cruzar (R$ BRL — sensível à cotação)'}
+            </label>
+            <input
+              id="spending-alert-local"
+              type="text"
+              inputMode="decimal"
+              value={alertLocalLimitInput}
+              onChange={(e) => setAlertLocalLimitInput(formatLiveGroupedInput(e.target.value))}
+              placeholder={accountTab === 'ars' ? 'Ex.: 100.000' : 'Ex.: 1.500'}
+              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-base font-black outline-none"
+            />
+
+            <label
+              className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
+              htmlFor="spending-alert-usd"
+            >
+              Avisar se a fatura em dólar cruzar (US$ USD)
+            </label>
+            <input
+              id="spending-alert-usd"
+              type="text"
+              inputMode="decimal"
+              value={alertUsdLimitInput}
+              onChange={(e) => setAlertUsdLimitInput(formatLiveGroupedInput(e.target.value))}
+              placeholder="Ex.: 200"
+              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-base font-black outline-none"
+            />
+
+            <div className="mt-4 flex gap-2">
+              {hasActiveAccountAlertConfig && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (accountTab === 'ars') {
+                      onUpdateSpendingAlerts({
+                        ...activeSpendingAlerts,
+                        arsLimitArs: null,
+                        arsLimitUsd: null,
+                      });
+                    } else {
+                      onUpdateSpendingAlerts({
+                        ...activeSpendingAlerts,
+                        brlLimitBrl: null,
+                        brlLimitUsd: null,
+                      });
+                    }
+                    setIsAlertModalOpen(false);
+                  }}
+                  className="min-h-[46px] rounded-2xl bg-[var(--bg-subtle)] px-4 text-xs font-extrabold text-rose-500"
+                >
+                  Desativar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveSpendingAlerts}
+                className={`flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-extrabold text-white ${
+                  accountTab === 'ars' ? 'bg-[#5664F5]' : 'bg-emerald-600'
+                }`}
+              >
+                <Check className="h-4 w-4" /> Salvar alerta
+              </button>
+            </div>
           </div>
         </div>
       )}

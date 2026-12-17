@@ -27,7 +27,13 @@ import {
   simulateRealPurchase,
   simulateReverseFromArs,
 } from './lib/calculator';
-import { formatArs, parseFlexibleDecimal } from './lib/formatters';
+import {
+  formatArs,
+  formatBrl,
+  formatLiveGroupedInput,
+  formatUsd,
+  parseFlexibleDecimal,
+} from './lib/formatters';
 import {
   applyThemeMeta,
   computeNextToggledPreference,
@@ -46,13 +52,16 @@ import {
 } from './lib/dolarApi';
 import { loadMyApps, saveMyApps, type MyAppsState } from './lib/myApps';
 import {
+  computeBrlEffectiveUsdRate,
   createDefaultTripBook,
+  evaluateTripSpendingAlerts,
   loadTripsStore,
   newExpenseId,
   saveTripsStore,
   type BrlProfileId,
   type TripAccountType,
   type TripExpense,
+  type TripSpendingAlerts,
   type TripsStore,
 } from './lib/trip';
 import type {
@@ -166,10 +175,10 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
         paymentMode,
         inputCurrency,
         manualOficialInput: parsed.manualOficialInput || '1650',
-        purchaseBrlInput: purchaseBrl,
-        usdAmountInput: parsed.usdAmountInput ?? '20',
-        eurAmountInput: parsed.eurAmountInput ?? '31,45',
-        arsBudgetInput: parsed.arsBudgetInput ?? '30000',
+        purchaseBrlInput: formatLiveGroupedInput(purchaseBrl),
+        usdAmountInput: formatLiveGroupedInput(parsed.usdAmountInput ?? '20'),
+        eurAmountInput: formatLiveGroupedInput(parsed.eurAmountInput ?? '31,45'),
+        arsBudgetInput: formatLiveGroupedInput(parsed.arsBudgetInput ?? '30.000'),
         converterDirection,
         config,
       };
@@ -189,7 +198,7 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
     purchaseBrlInput: '100',
     usdAmountInput: '20',
     eurAmountInput: '31,45',
-    arsBudgetInput: '30000',
+    arsBudgetInput: '30.000',
     converterDirection: 'BRL_TO_ARS',
     config: DEFAULT_CONFIG,
   };
@@ -755,7 +764,7 @@ export const App: React.FC = () => {
       purchaseBrlInput: '100',
       usdAmountInput: '20',
       eurAmountInput: '31,45',
-      arsBudgetInput: '30000',
+      arsBudgetInput: '30.000',
       config: {
         ...DEFAULT_CONFIG,
         davidGuardEnabled: prev.config.davidGuardEnabled,
@@ -783,12 +792,13 @@ export const App: React.FC = () => {
   };
 
   const handlePurchaseBrlChange = (val: string, isInstantPreset = false) => {
+    const formatted = formatLiveGroupedInput(val);
     setUserState((prev) => ({
       ...prev,
-      purchaseBrlInput: val,
+      purchaseBrlInput: formatted,
     }));
 
-    const numeric = parseFlexibleDecimal(val);
+    const numeric = parseFlexibleDecimal(formatted);
     if (
       isInstantPreset &&
       userState.config.davidGuardEnabled &&
@@ -801,12 +811,13 @@ export const App: React.FC = () => {
   };
 
   const handleUsdAmountChange = (val: string, isInstantPreset = false) => {
+    const formatted = formatLiveGroupedInput(val);
     setUserState((prev) => ({
       ...prev,
-      usdAmountInput: val,
+      usdAmountInput: formatted,
     }));
 
-    const numericUsd = parseFlexibleDecimal(val);
+    const numericUsd = parseFlexibleDecimal(formatted);
     const equivBrl = numericUsd * dualQuotes.usdBrlComercialSpot;
     if (
       isInstantPreset &&
@@ -820,12 +831,13 @@ export const App: React.FC = () => {
   };
 
   const handleEurAmountChange = (val: string, isInstantPreset = false) => {
+    const formatted = formatLiveGroupedInput(val);
     setUserState((prev) => ({
       ...prev,
-      eurAmountInput: val,
+      eurAmountInput: formatted,
     }));
 
-    const numericEur = parseFlexibleDecimal(val);
+    const numericEur = parseFlexibleDecimal(formatted);
     const equivBrl =
       numericEur * EMPIRICAL_EUR_TO_USD_CARD_RATE * dualQuotes.usdBrlComercialSpot;
     if (
@@ -840,12 +852,13 @@ export const App: React.FC = () => {
   };
 
   const handleArsBudgetChange = (val: string, isInstantPreset = false) => {
+    const formatted = formatLiveGroupedInput(val);
     setUserState((prev) => ({
       ...prev,
-      arsBudgetInput: val,
+      arsBudgetInput: formatted,
     }));
 
-    const numericArs = parseFlexibleDecimal(val);
+    const numericArs = parseFlexibleDecimal(formatted);
     const rate =
       paymentMode === 'pix' ? activePixRate : dualQuotes.metodoBCotacaoContinua;
     const equivBrl = rate > 0 ? numericArs / rate : 0;
@@ -1074,6 +1087,70 @@ export const App: React.FC = () => {
     },
     [updateActiveTrip]
   );
+
+  const handleUpdateSpendingAlerts = useCallback(
+    (spendingAlerts: TripSpendingAlerts) => {
+      updateActiveTrip((t) => ({ ...t, spendingAlerts }));
+      const hasAny = Boolean(
+        spendingAlerts.arsLimitArs ||
+          spendingAlerts.arsLimitUsd ||
+          spendingAlerts.brlLimitBrl ||
+          spendingAlerts.brlLimitUsd
+      );
+      showToast(hasAny ? '🔔 Alerta de limite de gastos salvo!' : 'Alertas de gastos desativados.');
+    },
+    [showToast, updateActiveTrip]
+  );
+
+  const triggeredSpendingAlerts = useMemo(() => {
+    if (!activeTrip) return [];
+    const bankForTrip =
+      market.oficialBanks.find((b) => b.slug === activeTrip.arsBankSlug) ||
+      market.oficialBanks.find((b) => b.slug === 'uala') ||
+      market.oficialBanks[0];
+    const tripBankAsk = bankForTrip?.ask || activeOficialRate || 1645;
+    const tripBrlEffective = computeBrlEffectiveUsdRate(
+      market.spotUsdBrl.bid,
+      activeTrip.brlProfileId
+    );
+    return evaluateTripSpendingAlerts(activeTrip, tripBankAsk, tripBrlEffective);
+  }, [activeOficialRate, activeTrip, market.oficialBanks, market.spotUsdBrl.bid]);
+
+  const notifiedSpendingAlertIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const activeIds = new Set(triggeredSpendingAlerts.map((a) => `${a.id}:${a.limitValue}`));
+    // Limpa notificações antigas caso o valor volte abaixo do limite ou o limite mude
+    for (const prevKey of [...notifiedSpendingAlertIdsRef.current]) {
+      if (!activeIds.has(prevKey)) {
+        notifiedSpendingAlertIdsRef.current.delete(prevKey);
+      }
+    }
+    for (const al of triggeredSpendingAlerts) {
+      const key = `${al.id}:${al.limitValue}`;
+      if (!notifiedSpendingAlertIdsRef.current.has(key)) {
+        notifiedSpendingAlertIdsRef.current.add(key);
+        const curStr =
+          al.currency === 'ARS'
+            ? `$ ${formatArs(al.currentValue, 0)}`
+            : al.currency === 'BRL'
+              ? `R$ ${formatBrl(al.currentValue)}`
+              : `US$ ${formatUsd(al.currentValue)}`;
+        const limStr =
+          al.currency === 'ARS'
+            ? `$ ${formatArs(al.limitValue, 0)}`
+            : al.currency === 'BRL'
+              ? `R$ ${formatBrl(al.limitValue)}`
+              : `US$ ${formatUsd(al.limitValue)}`;
+        showToast(
+          `🚨 Limite de gastos (${al.currency}) atingido: ${curStr} / ${limStr}${
+            al.causedByFxRise ? ' (alta da cotação!)' : ''
+          }`
+        );
+        break;
+      }
+    }
+  }, [showToast, triggeredSpendingAlerts]);
 
   const activeTabLabel =
     APP_TABS.find((t) => t.id === activeTab)?.label || 'Calculadora';
@@ -1402,6 +1479,7 @@ export const App: React.FC = () => {
             spotUsdArs={market.spotUsdArs.bid}
             usdBrlBandeira={dualQuotes.usdBrlBandeira}
             liveEurToUsd={liveEurToUsd}
+            triggeredAlerts={triggeredSpendingAlerts}
             onSelectTrip={handleSelectTrip}
             onCreateTrip={handleCreateTrip}
             onDeleteTrip={handleDeleteTrip}
@@ -1409,6 +1487,7 @@ export const App: React.FC = () => {
             onUpdateTripBank={handleUpdateTripBank}
             onUpdateTripBrlProfile={handleUpdateTripBrlProfile}
             onUpdateTripMeta={handleUpdateTripMeta}
+            onUpdateSpendingAlerts={handleUpdateSpendingAlerts}
             onAddExpense={handleSaveExpense}
             onDeleteExpense={handleDeleteExpense}
             onClearAccountExpenses={handleClearAccountExpenses}
@@ -1447,6 +1526,7 @@ export const App: React.FC = () => {
       <BottomNav
         active={activeTab}
         tripCount={activeTrip?.expenses.length ?? 0}
+        hasSpendingAlert={triggeredSpendingAlerts.length > 0}
         onChange={switchTab}
       />
 
@@ -1462,7 +1542,7 @@ export const App: React.FC = () => {
           setIsDavidModalOpen(false);
           setUserState((prev) => {
             if (prev.converterDirection === 'ARS_TO_BRL') {
-              return { ...prev, arsBudgetInput: '30000' };
+              return { ...prev, arsBudgetInput: '30.000' };
             }
             const curr = prev.inputCurrency || 'BRL';
             if (curr === 'USD') return { ...prev, usdAmountInput: '20' };
