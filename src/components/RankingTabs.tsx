@@ -3,7 +3,6 @@ import { flushSync } from 'react-dom';
 import {
   AlertTriangle,
   ArrowUpRight,
-  Award,
   Building2,
   Check,
   Clock,
@@ -122,7 +121,7 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
     <section
       id="ranking"
       aria-label="Rankings ao vivo de Pix e Dólar Oficial"
-      className="bank-surface rounded-[28px] p-5"
+      className="bank-surface rounded-[28px] p-4 sm:p-5"
     >
       {/* Grabber sutil estilo Bottom Sheet "Transactions" da referência */}
       <div className="mx-auto mb-3.5 h-1 w-10 rounded-full bg-[var(--border-subtle)]" />
@@ -269,30 +268,30 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
             ))}
 
             {/* LINHA DIVISÓRIA DO CARTÃO ESTILO BANNER BANCÁRIO MODERNO */}
-            <div className="neobank-limit-banner my-3 rounded-2xl p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-white">
-                    <CreditCard className="h-5 w-5" />
+            <div className="neobank-limit-banner my-3 rounded-2xl p-3.5">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20 text-white">
+                    <CreditCard className="h-4.5 w-4.5" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-white">
-                      Cartão USD • dólar {activeBankName}
+                    <div className="truncate text-xs font-extrabold text-white">
+                      Cartão USD • {activeBankName}
                     </div>
-                    <p className="text-[11px] text-white/80 truncate">
+                    <p className="truncate text-[11px] text-white/85">
                       {walletsBeatingCard.length === 0
-                        ? 'Mais barato que todas as carteiras abaixo'
-                        : `Vence ${walletsLosingToCard.length} carteiras abaixo`}
+                        ? 'Mais barato que todas as carteiras'
+                        : `Vence ${walletsLosingToCard.length} carteiras`}
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0 tabular-nums">
-                  <div className="text-base font-extrabold text-white">
-                    ${formatArs(cardReferenceRate)}
+                  <div className="whitespace-nowrap text-sm sm:text-base font-extrabold text-white">
+                    $ {formatArs(cardReferenceRate)}
                   </div>
-                  <div className="text-[10px] font-semibold text-white/80">
-                    USD ${formatArs(activeOficialRate, 0)}
+                  <div className="whitespace-nowrap text-[10px] font-semibold text-white/80">
+                    USD $ {formatArs(activeOficialRate, 0)}
                   </div>
                 </div>
               </div>
@@ -527,28 +526,28 @@ const PixRow: React.FC<PixRowProps> = ({
           onSelect();
         }
       }}
-      className={`flex items-center justify-between gap-2.5 rounded-2xl p-2.5 transition cursor-pointer active:scale-[0.99] ${
+      className={`flex items-center justify-between gap-2 rounded-2xl p-2 transition cursor-pointer active:scale-[0.99] ${
         isSelected
           ? 'bg-[#5664F5]/[0.10] ring-1 ring-[#5664F5]/40'
           : 'hover:bg-[var(--bg-subtle)]'
       }`}
     >
-      <div className="flex items-center gap-3 min-w-0">
-        {/* Ícone Circular Estilo "Transactions" da imagem de referência */}
-        <div className="bank-subtle relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full">
+      <div className="flex items-center gap-2 min-w-0">
+        {/* Ícone Circular Estilo Neobank */}
+        <div className="bank-subtle relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
           <ProviderAvatar
             src={provider.logo}
             name={provider.prettyName}
-            sizeClass="h-6 w-6"
+            sizeClass="h-5.5 w-5.5"
           />
-          <span className="absolute -bottom-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--bg-card)] px-1 text-[9px] font-extrabold text-[var(--text-muted)] shadow-sm tabular-nums">
+          <span className="absolute -bottom-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--bg-card)] px-1 text-[8.5px] font-extrabold text-[var(--text-muted)] shadow-sm tabular-nums">
             {rank}
           </span>
         </div>
 
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="truncate text-sm font-bold text-[var(--text-primary)]">
+          <div className="flex items-center gap-1 flex-nowrap">
+            <span className="truncate text-[13px] font-bold text-[var(--text-primary)]">
               {provider.prettyName}
             </span>
             {beatsCard && (
@@ -557,20 +556,19 @@ const PixRow: React.FC<PixRowProps> = ({
                   backgroundColor: 'var(--positive-bg)',
                   color: 'var(--positive-text)',
                 }}
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9px] font-extrabold"
+                className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[8.5px] font-extrabold"
               >
-                <Award className="h-2.5 w-2.5" />
                 Ganha
               </span>
             )}
             {provider.hasFees && (
-              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400">
+              <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[8.5px] font-bold text-amber-600 dark:text-amber-400">
                 +Taxa
               </span>
             )}
           </div>
 
-          <div className="mt-0.5 text-xs text-[var(--text-muted)] tabular-nums truncate">
+          <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)] tabular-nums truncate">
             {provider.isEstimatedArs ? (
               <span>
                 via {provider.estimationBasis} • US$ {formatUsd(provider.usdPerBrl || 0, 4)}
@@ -578,22 +576,22 @@ const PixRow: React.FC<PixRowProps> = ({
             ) : provider.usdPerBrl ? (
               <span>US$ {formatUsd(provider.usdPerBrl, 4)} / R$</span>
             ) : (
-              <span>Cotação direta em Pesos</span>
+              <span>Pix direto em Pesos</span>
             )}
           </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         <div className="text-right tabular-nums">
-          <div className="text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
-            ${formatArs(rate)}
+          <div className="whitespace-nowrap text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+            $ {formatArs(rate)}
           </div>
           <div
             style={{
               color: beatsCard ? 'var(--positive-text)' : 'var(--negative-text)',
             }}
-            className="text-[11px] font-bold"
+            className="whitespace-nowrap text-[11px] font-bold"
           >
             {diffArs >= 0 ? '+ ' : ''}
             {formatPct(diffPct, 1)}

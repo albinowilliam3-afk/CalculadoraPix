@@ -536,7 +536,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
               {hoverTime !== null ? formatTooltipDate(hoverTime) : `Variação em ${range}`}
             </p>
             <p className="truncate text-[11px] text-[var(--text-muted)]">
-              Menor custo por R$ 1 primeiro
+              Mais barato primeiro
             </p>
           </div>
           <button

@@ -145,7 +145,7 @@ export function formatRelativeTime(isoString: string | null): string {
   if (Number.isNaN(date.getTime())) return 'agora';
 
   const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
-  if (diffSec < 15) return 'agora mesmo';
+  if (diffSec < 15) return 'agora';
   if (diffSec < 60) return `há ${diffSec}s`;
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return `há ${diffMin} min`;

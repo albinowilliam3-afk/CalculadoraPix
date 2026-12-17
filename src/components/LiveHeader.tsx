@@ -93,167 +93,156 @@ export const LiveHeader: React.FC<LiveHeaderProps> = ({
       style={{ backgroundColor: 'var(--bg-header)' }}
       className="sticky top-0 z-30 border-b border-[var(--border-subtle)] backdrop-blur-2xl pt-safe"
     >
-      <div className="mx-auto flex max-w-lg items-center justify-between gap-2 px-4 pt-2.5 pb-2">
-        {/* Avatar Circular Estilo Banco Digital + Título */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={handleLogoTap}
-            title="PesoPix • Calculadora Inteligente"
-            aria-label="Logo PesoPix Calculadora"
-            className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl active:scale-95 transition-transform"
-          >
-            <img
-              src="/web-icon.png"
-              alt="Logo PesoPix"
-              width={40}
-              height={40}
-              className="h-10 w-10 object-contain drop-shadow-sm rounded-2xl"
-            />
-            {davidGuardEnabled && (
-              <span
-                className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 ring-2 ring-[var(--bg-app)] text-[8px] font-bold text-white shadow-sm"
-                title="De olho nos gastos do David"
-              >
-                👀
-              </span>
-            )}
-          </button>
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 shrink-0">
-              <h1 className="text-[16px] sm:text-[17px] font-black tracking-tight text-[var(--text-primary)] leading-tight whitespace-nowrap">
-                PesoPix
-              </h1>
-              <span className="rounded-full bg-[#5664F5]/12 px-2 py-0.5 text-[10px] font-extrabold tracking-tight text-[var(--brand-primary)] whitespace-nowrap">
-                {activeTabLabel}
-              </span>
-            </div>
-
-            <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-              {isRefreshing ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin text-[var(--brand-primary)] shrink-0" />
-                  <span className="truncate font-bold text-[var(--brand-primary)]">
-                    Atualizando...
-                  </span>
-                </>
-              ) : isFromCache ? (
-                <>
-                  <WifiOff className="h-3 w-3 text-amber-500 shrink-0" />
-                  <span className="truncate">
-                    Offline • {formatRelativeTime(fetchedAt)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="relative flex h-2 w-2 shrink-0">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-                  </span>
-                  <span className="truncate" title={pixSourceLabel}>
-                    Ao vivo • {formatRelativeTime(fetchedAt)}
-                  </span>
-                </>
+      <div className="mx-auto max-w-lg px-4 pt-3.5 pb-3 space-y-3">
+        {/* Linha 1: Marca + Status + Ações circulares (sem badge redundante — nunca colide em 360px!) */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={handleLogoTap}
+              title="PesoPix • Calculadora Inteligente"
+              aria-label="Logo PesoPix Calculadora"
+              className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl active:scale-95 transition-transform"
+            >
+              <img
+                src="/web-icon.png"
+                alt="Logo PesoPix"
+                width={40}
+                height={40}
+                className="h-10 w-10 object-contain drop-shadow-sm rounded-2xl"
+              />
+              {davidGuardEnabled && (
+                <span
+                  className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 ring-2 ring-[var(--bg-app)] text-[8px] font-bold text-white shadow-sm"
+                  title="De olho nos gastos do David"
+                >
+                  👀
+                </span>
               )}
+            </button>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[19px] font-black tracking-tight text-[var(--text-primary)] leading-none whitespace-nowrap">
+                  PesoPix
+                </h1>
+              </div>
+
+              <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                {isRefreshing ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin text-[var(--brand-primary)] shrink-0" />
+                    <span className="whitespace-nowrap font-bold text-[var(--brand-primary)]">
+                      Atualizando...
+                    </span>
+                  </>
+                ) : isFromCache ? (
+                  <>
+                    <WifiOff className="h-3 w-3 text-amber-500 shrink-0" />
+                    <span className="truncate">Offline • {formatRelativeTime(fetchedAt)}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="relative flex h-2 w-2 shrink-0">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    </span>
+                    <span className="truncate" title={`${activeTabLabel} • ${pixSourceLabel}`}>
+                      Ao vivo • {formatRelativeTime(fetchedAt)}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={
+                resolvedTheme === 'dark'
+                  ? 'Mudar para tema branco (claro)'
+                  : 'Mudar para tema negro (escuro)'
+              }
+              title={resolvedTheme === 'dark' ? 'Tema Branco' : 'Tema Negro'}
+              className="bank-surface flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] transition active:scale-95"
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-4 w-4 text-amber-400" />
+              ) : (
+                <Moon className="h-4 w-4 text-[#5664F5]" />
+              )}
+            </button>
+
+            {!isStandalone && (
+              <button
+                type="button"
+                onClick={onOpenInstall}
+                aria-label="Instalar aplicativo no celular"
+                title="Criar atalho / instalar app"
+                className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold transition active:scale-95 ${
+                  canInstallPwa
+                    ? 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
+                    : 'bank-surface text-[var(--text-primary)]'
+                }`}
+              >
+                <Download className="h-4 w-4 shrink-0" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              aria-label="Atualizar cotações agora"
+              className="bank-surface flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] transition active:scale-95 disabled:opacity-75"
+            >
+              {isRefreshing ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--brand-primary)]" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Abrir configurações avançadas e calibração"
+              className="bank-surface flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] transition active:scale-95"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
-        {/* Botões Clean Arredondados Estilo Neobank */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={
-              resolvedTheme === 'dark'
-                ? 'Mudar para tema branco (claro)'
-                : 'Mudar para tema negro (escuro)'
-            }
-            title={resolvedTheme === 'dark' ? 'Tema Branco' : 'Tema Negro'}
-            className="bank-surface flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] transition active:scale-95"
-          >
-            {resolvedTheme === 'dark' ? (
-              <Sun className="h-4 w-4 text-amber-400" />
-            ) : (
-              <Moon className="h-4 w-4 text-[#5664F5]" />
-            )}
-          </button>
-
-          {!isStandalone && (
-            <button
-              type="button"
-              onClick={onOpenInstall}
-              aria-label="Instalar aplicativo no celular"
-              title="Criar atalho / instalar app"
-              className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold transition active:scale-95 ${
-                canInstallPwa
-                  ? 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
-                  : 'bank-surface text-[var(--text-primary)]'
-              }`}
-            >
-              <Download className="h-4 w-4 shrink-0" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            aria-label="Atualizar cotações agora"
-            className="bank-surface flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] transition active:scale-95 disabled:opacity-75"
-          >
-            {isRefreshing ? (
-              <Loader2 className="h-4 w-4 animate-spin text-[var(--brand-primary)]" />
-            ) : (
-              <RefreshCw className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Abrir configurações avançadas e calibração"
-            className="bank-surface flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-primary)] transition active:scale-95"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Pílula moderna Google Câmbio em Tempo Real (USD/BRL e USD/ARS) */}
-      <div className="mx-auto max-w-lg px-4 pb-2.5">
-        <div className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--bg-subtle)]/85 px-3 py-1.5 border border-[var(--border-subtle)]">
-          <div
-            className="flex items-center gap-1.5 shrink-0"
-            title={`Cotações comerciais em tempo real (${spotUsdBrl?.source || 'fx-idc'} • ${formatRelativeTime(spotUsdBrl?.updatedAt ?? fetchedAt)})`}
-          >
-            <GoogleGIcon className="h-3.5 w-3.5 shrink-0" />
-            <span className="text-[11px] font-extrabold text-[var(--text-secondary)] tracking-tight">
-              Google Câmbio
+        {/* Linha 2: Widget simétrico Google Câmbio (2 colunas equilibradas — zero quebra em 360px–430px) */}
+        <div
+          className="grid grid-cols-2 divide-x divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xs"
+          title={`Google Câmbio em tempo real (${spotUsdBrl?.source || 'fx-idc'} • ${formatRelativeTime(spotUsdBrl?.updatedAt ?? fetchedAt)})`}
+        >
+          <div className="flex flex-col justify-center px-3.5 py-2 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <GoogleGIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="whitespace-nowrap text-[10.5px] font-bold text-[var(--text-muted)]">
+                Google • USD/BRL
+              </span>
+            </div>
+            <span className="mt-0.5 whitespace-nowrap text-[15px] font-black tracking-tight text-[var(--text-primary)] tabular-nums">
+              R$ {formatBrl(spotUsdBrl?.bid ?? 5.42)}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 tabular-nums">
-            <div
-              className="flex items-center gap-1 rounded-full bg-[var(--bg-card)] px-2.5 py-0.5 shadow-xs border border-[var(--border-subtle)]"
-              title="Cotação Dólar Comercial para Real (Google Finance)"
-            >
-              <span className="text-[9.5px] font-bold text-[var(--text-muted)]">USD/BRL</span>
-              <span className="text-[11px] font-black text-[var(--text-primary)]">
-                R$ {formatBrl(spotUsdBrl?.bid ?? 5.42)}
+          <div className="flex flex-col justify-center px-3.5 py-2 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <GoogleGIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="whitespace-nowrap text-[10.5px] font-bold text-[var(--text-muted)]">
+                Google • USD/ARS
               </span>
             </div>
-
-            <div
-              className="flex items-center gap-1 rounded-full bg-[var(--bg-card)] px-2.5 py-0.5 shadow-xs border border-[var(--border-subtle)]"
-              title="Cotação Dólar Oficial para Peso Argentino (Google Finance)"
-            >
-              <span className="text-[9.5px] font-bold text-[var(--text-muted)]">USD/ARS</span>
-              <span className="text-[11px] font-black text-[var(--text-primary)]">
-                $ {formatArs(spotUsdArs?.bid ?? 1535.8, 2)}
-              </span>
-            </div>
+            <span className="mt-0.5 whitespace-nowrap text-[15px] font-black tracking-tight text-[var(--text-primary)] tabular-nums">
+              $ {formatArs(spotUsdArs?.bid ?? 1535.8, 2)}
+            </span>
           </div>
         </div>
       </div>

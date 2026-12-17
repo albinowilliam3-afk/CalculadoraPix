@@ -139,13 +139,17 @@ export const ArgentinaDollarsBar: React.FC<ArgentinaDollarsBarProps> = ({
                       {meta.tag}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex items-baseline justify-between">
-                    <span className="text-sm font-black text-[var(--text-primary)]">
+                  <div className="mt-1 flex flex-col">
+                    <span className="whitespace-nowrap text-[15px] font-black tracking-tight text-[var(--text-primary)]">
                       $ {formatArs(q.venta, q.venta % 1 === 0 ? 0 : 2)}
                     </span>
-                    {q.compra > 0 && q.casa !== 'tarjeta' && (
-                      <span className="text-[10px] font-semibold text-[var(--text-muted)]">
-                        C: $ {formatArs(q.compra, 0)}
+                    {q.compra > 0 && q.casa !== 'tarjeta' ? (
+                      <span className="whitespace-nowrap text-[10px] font-semibold text-[var(--text-muted)]">
+                        Compra: $ {formatArs(q.compra, 0)}
+                      </span>
+                    ) : (
+                      <span className="whitespace-nowrap text-[10px] font-semibold text-[var(--text-muted)]">
+                        Venda com imposto
                       </span>
                     )}
                   </div>
