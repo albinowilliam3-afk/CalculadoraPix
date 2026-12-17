@@ -37,12 +37,16 @@ import {
   type ResolvedTheme,
   type ThemePreference,
 } from './lib/theme';
+import { loadMyApps, saveMyApps, type MyAppsState } from './lib/myApps';
 import {
-  loadTrip,
+  createDefaultTripBook,
+  loadTripsStore,
   newExpenseId,
-  saveTrip,
+  saveTripsStore,
+  type BrlProfileId,
+  type TripAccountType,
   type TripExpense,
-  type TripState,
+  type TripsStore,
 } from './lib/trip';
 import type {
   CalculatorConfig,
@@ -206,12 +210,21 @@ export const App: React.FC = () => {
   const [quotesSubView, setQuotesSubView] = useState<'ranking' | 'buy-usd'>('ranking');
   const [quickMethod, setQuickMethod] = useState<string>(() => {
     try {
-      return localStorage.getItem(QUICK_METHOD_KEY) || 'card';
+      const saved = localStorage.getItem(QUICK_METHOD_KEY);
+      if (saved) return saved;
     } catch {
-      return 'card';
+      // ignore
     }
+    return userState.config.defaultPixSlug || 'banco-galicia';
   });
-  const [trip, setTrip] = useState<TripState>(loadTrip);
+  const [myApps, setMyApps] = useState<MyAppsState>(loadMyApps);
+  const [tripsStore, setTripsStore] = useState<TripsStore>(loadTripsStore);
+  const activeTrip = useMemo(
+    () =>
+      tripsStore.trips.find((t) => t.id === tripsStore.activeTripId) ||
+      tripsStore.trips[0],
+    [tripsStore]
+  );
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isInstallOpen, setIsInstallOpen] = useState<boolean>(false);
   const [isDavidModalOpen, setIsDavidModalOpen] = useState<boolean>(false);
@@ -871,51 +884,147 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const handleSaveExpense = useCallback(
-    (expense: Omit<TripExpense, 'id' | 'createdAt'>) => {
-      setTrip((prev) => {
-        const next: TripState = {
+  const handleToggleMyAppsEnabled = useCallback(() => {
+    setMyApps((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      saveMyApps(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleMyAppSlug = useCallback((slug: string) => {
+    setMyApps((prev) => {
+      const exists = prev.slugs.includes(slug);
+      const slugs = exists
+        ? prev.slugs.filter((s) => s !== slug)
+        : [...prev.slugs, slug];
+      const next = { ...prev, slugs };
+      saveMyApps(next);
+      return next;
+    });
+  }, []);
+
+  const updateActiveTrip = useCallback(
+    (updater: (trip: TripsStore['trips'][number]) => TripsStore['trips'][number]) => {
+      setTripsStore((prev) => {
+        const next: TripsStore = {
           ...prev,
-          expenses: [
-            { ...expense, id: newExpenseId(), createdAt: new Date().toISOString() },
-            ...prev.expenses,
-          ],
+          trips: prev.trips.map((t) => (t.id === prev.activeTripId ? updater(t) : t)),
         };
-        saveTrip(next);
+        saveTripsStore(next);
         return next;
       });
-      showToast('🧾 Gasto salvo na aba Gastos!');
     },
-    [showToast]
+    []
   );
 
-  const handleDeleteExpense = useCallback((id: string) => {
-    setTrip((prev) => {
-      const next: TripState = {
-        ...prev,
-        expenses: prev.expenses.filter((e) => e.id !== id),
+  const handleSelectTrip = useCallback((tripId: string) => {
+    setTripsStore((prev) => {
+      const next: TripsStore = { ...prev, activeTripId: tripId };
+      saveTripsStore(next);
+      return next;
+    });
+  }, []);
+
+  const handleCreateTrip = useCallback(
+    (name: string) => {
+      const created = createDefaultTripBook(
+        name,
+        userState.config.defaultBankSlug || 'uala',
+        'nomad'
+      );
+      setTripsStore((prev) => {
+        const next: TripsStore = {
+          activeTripId: created.id,
+          trips: [created, ...prev.trips],
+        };
+        saveTripsStore(next);
+        return next;
+      });
+      showToast(`✈️ Viagem "${name}" criada!`);
+    },
+    [showToast, userState.config.defaultBankSlug]
+  );
+
+  const handleDeleteTrip = useCallback((tripId: string) => {
+    setTripsStore((prev) => {
+      if (prev.trips.length <= 1) return prev;
+      const remaining = prev.trips.filter((t) => t.id !== tripId);
+      const next: TripsStore = {
+        activeTripId:
+          prev.activeTripId === tripId ? remaining[0].id : prev.activeTripId,
+        trips: remaining,
       };
-      saveTrip(next);
+      saveTripsStore(next);
       return next;
     });
   }, []);
 
-  const handleClearTrip = useCallback(() => {
-    setTrip((prev) => {
-      const next: TripState = { ...prev, expenses: [] };
-      saveTrip(next);
-      return next;
-    });
-    showToast('Gastos da viagem limpos.');
-  }, [showToast]);
+  const handleSaveExpense = useCallback(
+    (expense: Omit<TripExpense, 'id' | 'createdAt'>) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        expenses: [
+          { ...expense, id: newExpenseId(), createdAt: new Date().toISOString() },
+          ...t.expenses,
+        ],
+      }));
+      showToast(
+        expense.accountType === 'brl'
+          ? '🇧🇷 Gasto salvo na Conta em Reais!'
+          : '🇦🇷 Gasto salvo na Conta em Pesos!'
+      );
+    },
+    [showToast, updateActiveTrip]
+  );
 
-  const handleUpdateBudget = useCallback((budgetBrl: number | null) => {
-    setTrip((prev) => {
-      const next: TripState = { ...prev, budgetBrl };
-      saveTrip(next);
-      return next;
-    });
-  }, []);
+  const handleDeleteExpense = useCallback(
+    (id: string) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        expenses: t.expenses.filter((e) => e.id !== id),
+      }));
+    },
+    [updateActiveTrip]
+  );
+
+  const handleClearAccountExpenses = useCallback(
+    (accountType: TripAccountType) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        expenses: t.expenses.filter((e) => e.accountType !== accountType),
+      }));
+      showToast(
+        accountType === 'ars'
+          ? 'Extrato da Conta em Pesos limpo.'
+          : 'Extrato da Conta em Reais limpo.'
+      );
+    },
+    [showToast, updateActiveTrip]
+  );
+
+  const handleUpdateBudget = useCallback(
+    (accountType: TripAccountType, amount: number | null) => {
+      updateActiveTrip((t) =>
+        accountType === 'ars' ? { ...t, budgetArs: amount } : { ...t, budgetBrl: amount }
+      );
+    },
+    [updateActiveTrip]
+  );
+
+  const handleUpdateTripBank = useCallback(
+    (bankSlug: string) => {
+      updateActiveTrip((t) => ({ ...t, arsBankSlug: bankSlug }));
+    },
+    [updateActiveTrip]
+  );
+
+  const handleUpdateTripBrlProfile = useCallback(
+    (profileId: BrlProfileId) => {
+      updateActiveTrip((t) => ({ ...t, brlProfileId: profileId }));
+    },
+    [updateActiveTrip]
+  );
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -953,8 +1062,14 @@ export const App: React.FC = () => {
             pixProviders={market.pixProviders}
             activeOficialRate={activeOficialRate}
             activeBankName={activeBankName}
+            selectedBankSlug={userState.selectedBankSlug}
+            defaultPixSlug={userState.config.defaultPixSlug || 'banco-galicia'}
             usdBrlBandeira={dualQuotes.usdBrlBandeira}
+            spotUsdArs={market.spotUsdArs.bid}
             selectedMethod={quickMethod}
+            myApps={myApps}
+            onToggleMyAppsEnabled={handleToggleMyAppsEnabled}
+            onToggleMyAppSlug={handleToggleMyAppSlug}
             onSelectMethod={handleSelectQuickMethod}
             onSaveExpense={handleSaveExpense}
           />
@@ -1006,6 +1121,8 @@ export const App: React.FC = () => {
                 activeOficialRate={activeOficialRate}
                 selectedBankSlug={userState.selectedBankSlug}
                 selectedPixSlug={selectedPixSlug}
+                myApps={myApps}
+                onToggleMyApps={handleToggleMyAppsEnabled}
                 onSelectPixRateForHero={(slug, rate, providerName) => {
                   setUserState((prev) => ({
                     ...prev,
@@ -1164,6 +1281,25 @@ export const App: React.FC = () => {
                   handleSaveExpense({
                     description: '',
                     category: 'compras',
+                    accountType: isReverseMode ? 'brl' : 'ars',
+                    originalCurrency: isReverseMode
+                      ? 'ARS'
+                      : inputCurrency === 'USD'
+                        ? 'USD'
+                        : inputCurrency === 'EUR'
+                          ? 'EUR'
+                          : 'BRL',
+                    originalAmount: isReverseMode
+                      ? valorArsNumeric
+                      : inputCurrency === 'USD'
+                        ? valorUsdNumeric
+                        : inputCurrency === 'EUR'
+                          ? valorEurNumeric
+                          : valorBrlNumeric,
+                    usdLocked:
+                      paymentMode === 'card' || isReverseMode
+                        ? modalDolaresFatura || null
+                        : null,
                     brl: effectiveBrlForAlerts,
                     ars: modalTotalArs,
                     usd: modalDolaresFatura || null,
@@ -1189,19 +1325,22 @@ export const App: React.FC = () => {
 
         {activeTab === 'history' && <HistoryView pixProviders={market.pixProviders} />}
 
-        {activeTab === 'trip' && (
+        {activeTab === 'trip' && activeTrip && (
           <TripView
-            trip={trip}
-            defaultRateArsPerBrl={
-              paymentMode === 'pix' ? activePixRate : dualQuotes.metodoBCotacaoContinua
-            }
-            defaultMethodLabel={
-              paymentMode === 'pix' ? activePixName : `Cartão • ${activeBankName}`
-            }
-            defaultMethodKind={paymentMode}
+            store={tripsStore}
+            activeTrip={activeTrip}
+            oficialBanks={market.oficialBanks}
+            spotUsdBrl={market.spotUsdBrl.bid}
+            spotUsdArs={market.spotUsdArs.bid}
+            usdBrlBandeira={dualQuotes.usdBrlBandeira}
+            onSelectTrip={handleSelectTrip}
+            onCreateTrip={handleCreateTrip}
+            onDeleteTrip={handleDeleteTrip}
+            onUpdateTripBank={handleUpdateTripBank}
+            onUpdateTripBrlProfile={handleUpdateTripBrlProfile}
             onAddExpense={handleSaveExpense}
             onDeleteExpense={handleDeleteExpense}
-            onClearAll={handleClearTrip}
+            onClearAccountExpenses={handleClearAccountExpenses}
             onUpdateBudget={handleUpdateBudget}
             onOpenQuickCalc={() => switchTab('quick')}
           />
@@ -1234,7 +1373,11 @@ export const App: React.FC = () => {
         </footer>
       </main>
 
-      <BottomNav active={activeTab} tripCount={trip.expenses.length} onChange={switchTab} />
+      <BottomNav
+        active={activeTab}
+        tripCount={activeTrip?.expenses.length ?? 0}
+        onChange={switchTab}
+      />
 
       <DavidWarningModal
         isOpen={isDavidModalOpen}
@@ -1279,21 +1422,22 @@ export const App: React.FC = () => {
         onChangeThemePreference={handleExplicitThemeChange}
         onClose={() => setIsSettingsOpen(false)}
         onUpdateConfig={(next: CalculatorConfig) => {
-          setUserState((prev) => {
-            const bankChanged =
-              next.defaultBankSlug !== prev.config.defaultBankSlug;
-            const pixChanged = next.defaultPixSlug !== prev.config.defaultPixSlug;
-            return {
-              ...prev,
-              config: next,
-              selectedBankSlug: bankChanged
-                ? next.defaultBankSlug
-                : prev.selectedBankSlug,
-              selectedPixSlug: pixChanged
-                ? next.defaultPixSlug
-                : prev.selectedPixSlug,
-            };
-          });
+          const targetPixSlug = next.defaultPixSlug || 'banco-galicia';
+          const matchedPix = market.pixProviders.find((p) => p.slug === targetPixSlug);
+          setUserState((prev) => ({
+            ...prev,
+            config: next,
+            selectedBankSlug: next.defaultBankSlug || prev.selectedBankSlug,
+            selectedPixSlug: targetPixSlug,
+            arqRateInput:
+              matchedPix?.effectiveArsPerBrl && matchedPix.effectiveArsPerBrl > 0
+                ? formatArs(matchedPix.effectiveArsPerBrl)
+                : prev.arqRateInput,
+            isArqManual: false,
+          }));
+          if (quickMethod !== 'card') {
+            handleSelectQuickMethod(targetPixSlug);
+          }
         }}
         onRestoreLiveDefaults={handleRestoreLiveDefaults}
       />

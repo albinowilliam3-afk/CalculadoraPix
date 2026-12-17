@@ -1,19 +1,42 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Check, ChevronDown, CreditCard, Delete, Plus, X } from 'lucide-react';
-import { simulateRealPurchase } from '../lib/calculator';
-import { formatArs, formatUsd, parseFlexibleDecimal } from '../lib/formatters';
-import { EXPENSE_CATEGORIES, type ExpenseCategory, type TripExpense } from '../lib/trip';
+import {
+  ArrowUpDown,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  CreditCard,
+  Delete,
+  Filter,
+  Plus,
+  Users,
+  X,
+} from 'lucide-react';
+import { roundUp2Decimals, simulateRealPurchase } from '../lib/calculator';
+import { formatArs, formatBrl, formatUsd, parseFlexibleDecimal } from '../lib/formatters';
+import type { MyAppsState } from '../lib/myApps';
+import {
+  EXPENSE_CATEGORIES,
+  type ExpenseCategory,
+  type TripAccountType,
+  type TripExpense,
+} from '../lib/trip';
 import type { PixProviderNormalized } from '../types/finance';
 import { ProviderAvatar } from './ProviderAvatar';
 
-const QUICK_STATE_KEY = 'pesopix_quick_calc_v1';
+const QUICK_STATE_KEY = 'pesopix_quick_calc_v2';
 
 interface QuickCalculatorProps {
   pixProviders: PixProviderNormalized[];
   activeOficialRate: number;
   activeBankName: string;
+  selectedBankSlug: string;
+  defaultPixSlug: string;
   usdBrlBandeira: number;
+  spotUsdArs: number;
   selectedMethod: string; // 'card' | slug Pix
+  myApps: MyAppsState;
+  onToggleMyAppsEnabled: () => void;
+  onToggleMyAppSlug: (slug: string) => void;
   onSelectMethod: (method: string) => void;
   onSaveExpense: (expense: Omit<TripExpense, 'id' | 'createdAt'>) => void;
 }
@@ -24,36 +47,44 @@ interface MethodOption {
   label: string;
   logo: string | null;
   url: string | null;
-  /** ARS por R$ 1 (referência para listagem) */
   rate: number;
   usdPerBrl: number | null;
   hasFees: boolean;
 }
 
 interface MethodResult {
+  brl: number;
   ars: number;
   usd: number;
   effectiveRate: number;
 }
 
-function loadQuickState(): { amount: string; output: 'ARS' | 'USD' } {
+function loadQuickState(): {
+  amount: string;
+  output: 'ARS' | 'USD';
+  direction: 'BRL_TO_ARS' | 'ARS_TO_BRL';
+} {
   try {
     const raw = localStorage.getItem(QUICK_STATE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { amount?: string; output?: 'ARS' | 'USD' };
+      const parsed = JSON.parse(raw) as {
+        amount?: string;
+        output?: 'ARS' | 'USD';
+        direction?: 'BRL_TO_ARS' | 'ARS_TO_BRL';
+      };
       return {
         amount: typeof parsed.amount === 'string' ? parsed.amount : '',
         output: parsed.output === 'USD' ? 'USD' : 'ARS',
+        direction: parsed.direction === 'ARS_TO_BRL' ? 'ARS_TO_BRL' : 'BRL_TO_ARS',
       };
     }
   } catch {
     // ignore
   }
-  return { amount: '', output: 'ARS' };
+  return { amount: '', output: 'ARS', direction: 'BRL_TO_ARS' };
 }
 
-/** "1234,5" -> "1.234,5" mantendo o que o usuário digitou */
-function formatTypedBrl(raw: string): string {
+function formatTypedNumber(raw: string): string {
   if (!raw) return '0';
   const [intPart, decPart] = raw.split(',');
   const intFormatted = (intPart || '0').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -64,34 +95,49 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
   pixProviders,
   activeOficialRate,
   activeBankName,
+  selectedBankSlug,
+  defaultPixSlug,
   usdBrlBandeira,
+  spotUsdArs,
   selectedMethod,
+  myApps,
+  onToggleMyAppsEnabled,
+  onToggleMyAppSlug,
   onSelectMethod,
   onSaveExpense,
 }) => {
   const [initial] = useState(loadQuickState);
   const [amountRaw, setAmountRaw] = useState<string>(initial.amount);
   const [output, setOutput] = useState<'ARS' | 'USD'>(initial.output);
+  const [direction, setDirection] = useState<'BRL_TO_ARS' | 'ARS_TO_BRL'>(initial.direction);
+  const [splitPeople, setSplitPeople] = useState<number>(1);
+  const [isSplitOpen, setIsSplitOpen] = useState<boolean>(false);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [isEditMyApps, setIsEditMyApps] = useState(false);
   const [isSaveOpen, setIsSaveOpen] = useState(false);
   const [saveDescription, setSaveDescription] = useState('');
   const [saveCategory, setSaveCategory] = useState<ExpenseCategory>('comida');
+  const [saveAccountType, setSaveAccountType] = useState<TripAccountType>('ars');
   const [savedFlash, setSavedFlash] = useState(false);
 
   useEffect(() => {
     try {
-      localStorage.setItem(QUICK_STATE_KEY, JSON.stringify({ amount: amountRaw, output }));
+      localStorage.setItem(
+        QUICK_STATE_KEY,
+        JSON.stringify({ amount: amountRaw, output, direction })
+      );
     } catch {
       // ignore
     }
-  }, [amountRaw, output]);
+  }, [amountRaw, direction, output]);
 
-  const amountBrl = parseFlexibleDecimal(amountRaw);
+  const inputNumeric = parseFlexibleDecimal(amountRaw);
+  const isReverse = direction === 'ARS_TO_BRL';
 
   const cardRateRef =
     usdBrlBandeira > 0 && activeOficialRate > 0 ? activeOficialRate / usdBrlBandeira : 0;
 
-  const options: MethodOption[] = useMemo(() => {
+  const allOptions: MethodOption[] = useMemo(() => {
     const pixOpts: MethodOption[] = pixProviders
       .filter((p) => p.effectiveArsPerBrl && p.effectiveArsPerBrl > 0)
       .map((p) => ({
@@ -117,57 +163,98 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
     return [...pixOpts, cardOpt];
   }, [activeBankName, cardRateRef, pixProviders]);
 
+  const visibleOptions = useMemo(() => {
+    if (!myApps.enabled || myApps.slugs.length === 0) return allOptions;
+    const allowed = new Set(myApps.slugs);
+    const filtered = allOptions.filter(
+      (o) =>
+        (o.kind === 'card' && (allowed.has(selectedBankSlug) || allowed.has('card'))) ||
+        allowed.has(o.key)
+    );
+    return filtered.length > 0 ? filtered : allOptions;
+  }, [allOptions, myApps.enabled, myApps.slugs, selectedBankSlug]);
+
   const computeFor = useCallback(
-    (opt: MethodOption, brl: number): MethodResult => {
-      if (brl <= 0) return { ars: 0, usd: 0, effectiveRate: opt.rate };
-      if (opt.kind === 'card') {
-        const sim = simulateRealPurchase({
-          valorBrl: brl,
-          cotacaoArq: 0,
-          dolarOficialBanco: activeOficialRate,
-          usdBrlBandeira,
-          metodoACotacaoEstimada: 0,
-        });
-        return {
-          ars: sim.custoTotalCartaoArs,
-          usd: sim.dolaresFatura,
-          effectiveRate: sim.cotacaoEfetivaExataCartao || opt.rate,
-        };
+    (opt: MethodOption, amount: number): MethodResult => {
+      if (amount <= 0) return { brl: 0, ars: 0, usd: 0, effectiveRate: opt.rate };
+
+      if (!isReverse) {
+        // BRL -> ARS / USD
+        if (opt.kind === 'card') {
+          const sim = simulateRealPurchase({
+            valorBrl: amount,
+            cotacaoArq: 0,
+            dolarOficialBanco: activeOficialRate,
+            usdBrlBandeira,
+            metodoACotacaoEstimada: 0,
+          });
+          return {
+            brl: amount,
+            ars: sim.custoTotalCartaoArs,
+            usd: sim.dolaresFatura,
+            effectiveRate: sim.cotacaoEfetivaExataCartao || opt.rate,
+          };
+        }
+        const ars = amount * opt.rate;
+        const usd =
+          opt.usdPerBrl && opt.usdPerBrl > 0
+            ? amount * opt.usdPerBrl
+            : activeOficialRate > 0
+              ? ars / activeOficialRate
+              : 0;
+        return { brl: amount, ars, usd, effectiveRate: opt.rate };
       }
-      const ars = brl * opt.rate;
+
+      // Modo inverso: ARS -> BRL / USD (ex: etiqueta em Pesos argentinos)
+      if (opt.kind === 'card') {
+        const usd = activeOficialRate > 0 ? amount / activeOficialRate : 0;
+        const brl = usd * usdBrlBandeira;
+        return { brl, ars: amount, usd, effectiveRate: opt.rate };
+      }
+      const brl = opt.rate > 0 ? amount / opt.rate : 0;
       const usd =
         opt.usdPerBrl && opt.usdPerBrl > 0
           ? brl * opt.usdPerBrl
-          : activeOficialRate > 0
-            ? ars / activeOficialRate
+          : spotUsdArs > 0
+            ? amount / spotUsdArs
             : 0;
-      return { ars, usd, effectiveRate: opt.rate };
+      return { brl, ars: amount, usd, effectiveRate: opt.rate };
     },
-    [activeOficialRate, usdBrlBandeira]
+    [activeOficialRate, isReverse, spotUsdArs, usdBrlBandeira]
   );
 
   const ranked = useMemo(() => {
-    const base = amountBrl > 0 ? amountBrl : 100;
-    return options
+    const base = inputNumeric > 0 ? inputNumeric : isReverse ? 30000 : 100;
+    return visibleOptions
       .map((opt) => ({ opt, result: computeFor(opt, base) }))
-      .filter((r) => r.result.ars > 0)
-      .sort((a, b) => a.result.ars - b.result.ars);
-  }, [amountBrl, computeFor, options]);
+      .filter((r) => (isReverse ? r.result.brl > 0 : r.result.ars > 0))
+      .sort((a, b) =>
+        // No modo BRL->ARS menor ARS ganha; no modo ARS->BRL maior BRL (rende mais reais) ganha
+        isReverse ? b.result.brl - a.result.brl : a.result.ars - b.result.ars
+      );
+  }, [computeFor, inputNumeric, isReverse, visibleOptions]);
 
   const selected =
-    options.find((o) => o.key === selectedMethod) ||
-    options.find((o) => o.key === 'banco-galicia') ||
-    options[0];
+    allOptions.find((o) => o.key === selectedMethod) ||
+    allOptions.find((o) => o.key === defaultPixSlug) ||
+    allOptions.find((o) => o.key === 'banco-galicia') ||
+    allOptions[0];
 
-  const selectedResult = selected ? computeFor(selected, amountBrl) : null;
+  const selectedResult = selected ? computeFor(selected, inputNumeric) : null;
   const best = ranked[0];
-  const bestResultForAmount = best ? computeFor(best.opt, amountBrl) : null;
-  const cardOption = options.find((o) => o.key === 'card');
-  const cardResult = cardOption ? computeFor(cardOption, amountBrl) : null;
+  const bestResultForAmount = best ? computeFor(best.opt, inputNumeric) : null;
+  const cardOption = allOptions.find((o) => o.key === 'card');
+  const cardResult = cardOption ? computeFor(cardOption, inputNumeric) : null;
 
   const isSelectedBest = best && selected && best.opt.key === selected.key;
-  const diffVsBest =
-    selectedResult && bestResultForAmount ? selectedResult.ars - bestResultForAmount.ars : 0;
+  const diffVsBestArs =
+    !isReverse && selectedResult && bestResultForAmount
+      ? selectedResult.ars - bestResultForAmount.ars
+      : 0;
+  const diffVsBestBrl =
+    isReverse && selectedResult && bestResultForAmount
+      ? bestResultForAmount.brl - selectedResult.brl
+      : 0;
 
   const pressKey = useCallback((key: string) => {
     setAmountRaw((prev) => {
@@ -183,13 +270,12 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
         if (decPart.length >= 2) return prev;
         return `${prev}${key}`;
       }
-      if ((intPart || '').length >= 7) return prev;
+      if ((intPart || '').length >= 8) return prev;
       if (prev === '0') return key;
       return `${prev}${key}`;
     });
   }, []);
 
-  // Suporte a teclado físico (desktop / tablets com teclado)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isPickerOpen || isSaveOpen) return;
@@ -204,18 +290,62 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isPickerOpen, isSaveOpen, pressKey]);
 
+  const handleToggleDirection = () => {
+    setDirection((prev) => (prev === 'BRL_TO_ARS' ? 'ARS_TO_BRL' : 'BRL_TO_ARS'));
+    setAmountRaw('');
+  };
+
+  const handleOpenSave = () => {
+    if (inputNumeric <= 0) return;
+    // Se digitou em ARS (etiqueta na Argentina), sugere Conta em Reais; se em BRL, sugere Conta em Pesos
+    setSaveAccountType(isReverse ? 'brl' : 'ars');
+    setIsSaveOpen(true);
+  };
+
   const handleConfirmSave = () => {
-    if (!selected || !selectedResult || amountBrl <= 0) return;
+    if (!selected || !selectedResult || inputNumeric <= 0) return;
+    const divisor = splitPeople > 1 ? splitPeople : 1;
+    const brlFinal = selectedResult.brl / divisor;
+    const arsFinal = selectedResult.ars / divisor;
+    const usdFinal = selectedResult.usd / divisor;
+
+    // Trava o US$ no momento da compra se for Cartão ou se for salvo na Conta em Reais (para atualizar ao vivo)
+    const usdLocked =
+      saveAccountType === 'brl'
+        ? roundUp2Decimals(
+            isReverse
+              ? spotUsdArs > 0
+                ? arsFinal / spotUsdArs
+                : usdFinal
+              : usdFinal
+          )
+        : selected.kind === 'card'
+          ? roundUp2Decimals(usdFinal)
+          : null;
+
+    const descBase = saveDescription.trim();
+    const descWithSplit =
+      splitPeople > 1
+        ? descBase
+          ? `${descBase} (÷${splitPeople})`
+          : `Conta dividida (÷${splitPeople})`
+        : descBase;
+
     onSaveExpense({
-      description: saveDescription.trim(),
+      description: descWithSplit,
       category: saveCategory,
-      brl: amountBrl,
-      ars: selectedResult.ars,
-      usd: selectedResult.usd || null,
+      accountType: saveAccountType,
+      originalCurrency: isReverse ? 'ARS' : 'BRL',
+      originalAmount: isReverse ? arsFinal : brlFinal,
+      usdLocked,
+      brl: brlFinal,
+      ars: arsFinal,
+      usd: usdFinal || null,
       methodKind: selected.kind,
       methodLabel: selected.label,
       rate: selectedResult.effectiveRate,
-      cardArsEquivalent: cardResult && cardResult.ars > 0 ? cardResult.ars : null,
+      cardArsEquivalent:
+        cardResult && cardResult.ars > 0 ? cardResult.ars / divisor : null,
     });
     setIsSaveOpen(false);
     setSaveDescription('');
@@ -223,106 +353,223 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
     window.setTimeout(() => setSavedFlash(false), 1800);
   };
 
-  const outputValue =
-    selectedResult && amountBrl > 0
-      ? output === 'ARS'
-        ? `$ ${formatArs(selectedResult.ars)}`
-        : `US$ ${formatUsd(selectedResult.usd)}`
-      : output === 'ARS'
-        ? '$ 0,00'
-        : 'US$ 0.00';
+  const outputDisplay = (() => {
+    if (!selectedResult || inputNumeric <= 0) {
+      if (isReverse) return output === 'USD' ? 'US$ 0.00' : 'R$ 0,00';
+      return output === 'USD' ? 'US$ 0.00' : '$ 0,00';
+    }
+    if (isReverse) {
+      return output === 'USD'
+        ? `US$ ${formatUsd(selectedResult.usd)}`
+        : `R$ ${formatBrl(selectedResult.brl)}`;
+    }
+    return output === 'USD'
+      ? `US$ ${formatUsd(selectedResult.usd)}`
+      : `$ ${formatArs(selectedResult.ars)}`;
+  })();
+
+  const perPersonDisplay = (() => {
+    if (splitPeople <= 1 || !selectedResult || inputNumeric <= 0) return null;
+    if (isReverse) {
+      return {
+        input: `$ ${formatArs(selectedResult.ars / splitPeople, 0)}`,
+        output:
+          output === 'USD'
+            ? `US$ ${formatUsd(selectedResult.usd / splitPeople)}`
+            : `R$ ${formatBrl(selectedResult.brl / splitPeople)}`,
+      };
+    }
+    return {
+      input: `R$ ${formatBrl(selectedResult.brl / splitPeople)}`,
+      output:
+        output === 'USD'
+          ? `US$ ${formatUsd(selectedResult.usd / splitPeople)}`
+          : `$ ${formatArs(selectedResult.ars / splitPeople)}`,
+    };
+  })();
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'back'];
 
   return (
-    <section aria-label="Calculadora rápida" className="flex flex-col gap-3">
-      <div className="bank-surface rounded-[28px] p-5">
-        {/* Você paga em Reais */}
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-bold text-[var(--text-secondary)]">Você paga</span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-extrabold">
-            <span aria-hidden="true">🇧🇷</span> BRL
+    <section aria-label="Calculadora rápida" className="flex flex-col gap-2.5">
+      <div className="bank-surface rounded-[28px] p-4">
+        {/* Linha superior: Você paga + Moeda + Botões ⇅ e Dividir */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-bold text-[var(--text-secondary)]">
+            {isReverse ? 'Preço em Pesos' : 'Você paga'}
           </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsSplitOpen((s) => !s)}
+              aria-pressed={splitPeople > 1}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold transition active:scale-95 ${
+                splitPeople > 1
+                  ? 'bg-[#5664F5] text-white'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <Users className="h-3 w-3" />
+              {splitPeople > 1 ? `÷ ${splitPeople}` : 'Dividir'}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleDirection}
+              title="Inverter entre Reais e Pesos"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-extrabold text-[var(--text-primary)] transition active:scale-95"
+            >
+              <span aria-hidden="true">{isReverse ? '🇦🇷' : '🇧🇷'}</span>
+              {isReverse ? 'ARS' : 'BRL'}
+              <ArrowUpDown className="h-3 w-3 text-[var(--brand-primary)]" />
+            </button>
+          </div>
         </div>
+
         <button
           type="button"
           onClick={() => amountRaw && pressKey('clear')}
-          aria-label="Valor em reais (toque para limpar)"
+          aria-label="Valor digitado (toque para limpar)"
           className="mt-1 block w-full text-left"
         >
           <span
-            className={`block truncate text-[44px] font-black leading-tight tracking-tight tabular-nums ${
+            className={`block truncate text-[36px] font-black leading-tight tracking-tight tabular-nums ${
               amountRaw ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
             }`}
           >
-            R$ {formatTypedBrl(amountRaw)}
+            {isReverse ? '$' : 'R$'} {formatTypedNumber(amountRaw)}
           </span>
         </button>
 
-        <div className="my-3 h-px bg-[var(--border-subtle)]" />
+        {/* Seletor rápido de divisão de conta */}
+        {isSplitOpen && (
+          <div className="mt-2 flex items-center justify-between gap-1.5 rounded-2xl bg-[var(--bg-subtle)] p-2">
+            <span className="pl-1 text-[11px] font-bold text-[var(--text-secondary)]">
+              Dividir entre:
+            </span>
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setSplitPeople(n)}
+                  className={`h-8 w-8 rounded-xl text-xs font-black transition ${
+                    splitPeople === n
+                      ? 'bg-[#5664F5] text-white shadow-sm'
+                      : 'bg-[var(--bg-card)] text-[var(--text-primary)]'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-        {/* Custo em Pesos / Dólar */}
+        <div className="my-2.5 h-px bg-[var(--border-subtle)]" />
+
+        {/* Resultado convertido */}
         <div className="flex items-center justify-between">
-          <span className="text-sm font-bold text-[var(--text-secondary)]">Custa</span>
+          <span className="text-sm font-bold text-[var(--text-secondary)]">
+            {isReverse ? 'Equivale a' : 'Custa'}
+          </span>
           <div
             role="radiogroup"
             aria-label="Moeda do resultado"
             className="grid grid-cols-2 rounded-full bg-[var(--bg-subtle)] p-0.5 text-xs font-extrabold"
           >
-            {(['ARS', 'USD'] as const).map((cur) => (
+            {(
+              isReverse
+                ? ([
+                    { id: 'ARS', label: 'BRL' },
+                    { id: 'USD', label: 'USD' },
+                  ] as const)
+                : ([
+                    { id: 'ARS', label: 'ARS' },
+                    { id: 'USD', label: 'USD' },
+                  ] as const)
+            ).map((cur) => (
               <button
-                key={cur}
+                key={cur.id}
                 type="button"
                 role="radio"
-                aria-checked={output === cur}
-                onClick={() => setOutput(cur)}
+                aria-checked={output === cur.id}
+                onClick={() => setOutput(cur.id)}
                 className={`rounded-full px-3.5 py-1.5 transition ${
-                  output === cur
+                  output === cur.id
                     ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm'
                     : 'text-[var(--text-muted)]'
                 }`}
               >
-                {cur}
+                {cur.label}
               </button>
             ))}
           </div>
         </div>
         <p
           aria-live="polite"
-          className={`mt-1 truncate text-[40px] font-black leading-tight tracking-tight tabular-nums ${
-            amountBrl > 0 ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+          className={`mt-1 truncate text-[34px] font-black leading-tight tracking-tight tabular-nums ${
+            inputNumeric > 0 ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
           }`}
         >
-          {outputValue}
+          {outputDisplay}
         </p>
 
+        {/* Destaque Por Pessoa quando dividido */}
+        {perPersonDisplay && (
+          <div className="mt-2 flex items-center justify-between rounded-xl bg-[#5664F5]/10 px-3 py-2 text-xs font-extrabold text-[var(--brand-primary)] tabular-nums">
+            <span>Por pessoa (÷ {splitPeople})</span>
+            <span>
+              {perPersonDisplay.input} • {perPersonDisplay.output}
+            </span>
+          </div>
+        )}
+
         {/* Comparação curta */}
-        <div className="mt-1 min-h-[20px] text-xs font-semibold">
-          {amountBrl <= 0 ? (
-            <span className="text-[var(--text-muted)]">Digite quanto vai pagar em reais</span>
+        <div className="mt-1.5 min-h-[20px] text-xs font-semibold">
+          {inputNumeric <= 0 ? (
+            <span className="text-[var(--text-muted)]">
+              {isReverse
+                ? 'Digite o valor em pesos para ver em reais'
+                : 'Digite quanto vai pagar em reais'}
+            </span>
           ) : isSelectedBest ? (
             <span className="inline-flex items-center gap-1 text-[var(--positive-text)]">
-              <Check className="h-3.5 w-3.5" /> Melhor opção agora
-              {selected?.kind === 'pix' && cardResult && cardResult.ars > selectedResult!.ars && (
-                <> • economiza $ {formatArs(cardResult.ars - selectedResult!.ars, 0)} vs cartão</>
-              )}
+              <Check className="h-3.5 w-3.5" />
+              {myApps.enabled ? 'Melhor entre seus apps' : 'Melhor opção agora'}
+              {!isReverse &&
+                selected?.kind === 'pix' &&
+                cardResult &&
+                cardResult.ars > selectedResult!.ars && (
+                  <> • economiza $ {formatArs(cardResult.ars - selectedResult!.ars, 0)} vs cartão</>
+                )}
             </span>
-          ) : best && diffVsBest > 0 ? (
+          ) : best && !isReverse && diffVsBestArs > 0 ? (
             <button
               type="button"
               onClick={() => onSelectMethod(best.opt.key)}
               className="text-left text-amber-600 dark:text-amber-400 underline decoration-dotted underline-offset-2"
             >
-              Com {best.opt.label} pagaria $ {formatArs(diffVsBest, 0)} a menos — trocar
+              Com {best.opt.label} pagaria $ {formatArs(diffVsBestArs, 0)} a menos — trocar
+            </button>
+          ) : best && isReverse && diffVsBestBrl > 0.05 ? (
+            <button
+              type="button"
+              onClick={() => onSelectMethod(best.opt.key)}
+              className="text-left text-amber-600 dark:text-amber-400 underline decoration-dotted underline-offset-2"
+            >
+              Com {best.opt.label} rende R$ {formatBrl(diffVsBestBrl)} a mais — trocar
             </button>
           ) : null}
         </div>
 
-        {/* Método selecionado + ações */}
+        {/* Método selecionado + botão Salvar */}
         <div className="mt-3 flex items-stretch gap-2">
           <button
             type="button"
-            onClick={() => setIsPickerOpen(true)}
+            onClick={() => {
+              setIsEditMyApps(false);
+              setIsPickerOpen(true);
+            }}
             className="flex min-h-[56px] flex-1 items-center gap-3 rounded-2xl bg-[var(--bg-subtle)] px-3 py-2 text-left transition active:scale-[0.98]"
           >
             {selected?.kind === 'card' ? (
@@ -330,7 +577,11 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
                 <CreditCard className="h-4.5 w-4.5" />
               </span>
             ) : (
-              <ProviderAvatar src={selected?.logo || ''} name={selected?.label || 'Pix'} sizeClass="h-9 w-9" />
+              <ProviderAvatar
+                src={selected?.logo || ''}
+                name={selected?.label || 'Pix'}
+                sizeClass="h-9 w-9"
+              />
             )}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-extrabold text-[var(--text-primary)]">
@@ -346,11 +597,13 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
 
           <button
             type="button"
-            onClick={() => setIsSaveOpen(true)}
-            disabled={amountBrl <= 0}
+            onClick={handleOpenSave}
+            disabled={inputNumeric <= 0}
             aria-label="Salvar este gasto na viagem"
             className={`flex min-h-[56px] w-[84px] flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-extrabold transition active:scale-95 disabled:opacity-40 ${
-              savedFlash ? 'bg-emerald-500 text-white' : 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
+              savedFlash
+                ? 'bg-emerald-500 text-white'
+                : 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
             }`}
           >
             {savedFlash ? <Check className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
@@ -371,7 +624,11 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
       </div>
 
       {/* Teclado numérico */}
-      <div className="bank-surface grid grid-cols-3 gap-1 rounded-[28px] p-2" role="group" aria-label="Teclado numérico">
+      <div
+        className="bank-surface grid grid-cols-3 gap-1 rounded-[28px] p-2"
+        role="group"
+        aria-label="Teclado numérico"
+      >
         {keys.map((k) => (
           <button
             key={k}
@@ -384,14 +641,14 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
               }
             }}
             aria-label={k === 'back' ? 'Apagar (segure para limpar)' : k === ',' ? 'Vírgula' : k}
-            className="flex h-14 items-center justify-center rounded-2xl text-2xl font-bold text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)] active:scale-95 active:bg-[var(--bg-subtle)]"
+            className="flex h-12 items-center justify-center rounded-2xl text-2xl font-bold text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)] active:scale-95 active:bg-[var(--bg-subtle)]"
           >
             {k === 'back' ? <Delete className="h-6 w-6" /> : k}
           </button>
         ))}
       </div>
 
-      {/* Seletor de método (bottom sheet) */}
+      {/* Seletor de método (com filtro Meus Apps) */}
       {isPickerOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
@@ -402,13 +659,19 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
             aria-modal="true"
             aria-label="Escolher forma de pagamento"
             onClick={(e) => e.stopPropagation()}
-            className="bank-surface max-h-[80dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+            className="bank-surface max-h-[82dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
           >
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-black">Como você vai pagar?</h2>
+                <h2 className="text-base font-black">
+                  {isEditMyApps ? 'Meus apps instalados' : 'Como você vai pagar?'}
+                </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Ordenado pelo menor custo para R$ {formatTypedBrl(amountRaw || '100')}
+                  {isEditMyApps
+                    ? 'Marque apenas as contas que você realmente usa'
+                    : isReverse
+                      ? `Ordenado por mais Reais para $ ${formatTypedNumber(amountRaw || '30000')}`
+                      : `Ordenado pelo menor custo para R$ ${formatTypedNumber(amountRaw || '100')}`}
                 </p>
               </div>
               <button
@@ -420,56 +683,122 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <ul className="space-y-1.5">
-              {ranked.map(({ opt, result }, idx) => {
-                const isSel = opt.key === selected?.key;
-                return (
-                  <li key={opt.key}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectMethod(opt.key);
-                        setIsPickerOpen(false);
-                      }}
-                      className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[0.99] ${
-                        isSel ? 'bg-[#5664F5]/12 ring-1 ring-[var(--border-strong)]' : 'hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      <span className="w-5 text-center text-xs font-black text-[var(--text-muted)]">{idx + 1}</span>
-                      {opt.kind === 'card' ? (
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#5664F5] text-white">
-                          <CreditCard className="h-4 w-4" />
+
+            {/* Barra de filtro Meus Apps */}
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onToggleMyAppsEnabled}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                  myApps.enabled
+                    ? 'bg-[#5664F5] text-white'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                Só meus apps ({myApps.slugs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsEditMyApps((v) => !v)}
+                className="text-xs font-extrabold text-[var(--brand-primary)] underline underline-offset-2"
+              >
+                {isEditMyApps ? 'Concluir seleção' : 'Editar meus apps'}
+              </button>
+            </div>
+
+            {isEditMyApps ? (
+              <ul className="space-y-1.5">
+                {allOptions.map((opt) => {
+                  const slugKey = opt.kind === 'card' ? selectedBankSlug : opt.key;
+                  const checked = myApps.slugs.includes(slugKey);
+                  return (
+                    <li key={opt.key}>
+                      <button
+                        type="button"
+                        onClick={() => onToggleMyAppSlug(slugKey)}
+                        className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left ${
+                          checked ? 'bg-[#5664F5]/12' : 'hover:bg-[var(--bg-subtle)]'
+                        }`}
+                      >
+                        {opt.kind === 'card' ? (
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#5664F5] text-white">
+                            <CreditCard className="h-4 w-4" />
+                          </span>
+                        ) : (
+                          <ProviderAvatar src={opt.logo || ''} name={opt.label} sizeClass="h-8 w-8" />
+                        )}
+                        <span className="min-w-0 flex-1 truncate text-sm font-bold">{opt.label}</span>
+                        <span
+                          className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
+                            checked
+                              ? 'border-[#5664F5] bg-[#5664F5] text-white'
+                              : 'border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          {checked && <Check className="h-3.5 w-3.5" />}
                         </span>
-                      ) : (
-                        <ProviderAvatar src={opt.logo || ''} name={opt.label} sizeClass="h-8 w-8" />
-                      )}
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-bold">{opt.label}</span>
-                          {idx === 0 && (
-                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-black text-[var(--positive-text)]">
-                              MELHOR
-                            </span>
-                          )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <ul className="space-y-1.5">
+                {ranked.map(({ opt, result }, idx) => {
+                  const isSel = opt.key === selected?.key;
+                  return (
+                    <li key={opt.key}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectMethod(opt.key);
+                          setIsPickerOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[0.99] ${
+                          isSel
+                            ? 'bg-[#5664F5]/12 ring-1 ring-[var(--border-strong)]'
+                            : 'hover:bg-[var(--bg-subtle)]'
+                        }`}
+                      >
+                        <span className="w-5 text-center text-xs font-black text-[var(--text-muted)]">
+                          {idx + 1}
                         </span>
-                        <span className="block text-[11px] text-[var(--text-muted)]">
-                          R$ 1 = $ {formatArs(result.effectiveRate)}
-                          {opt.hasFees ? ' • com taxas' : ''}
+                        {opt.kind === 'card' ? (
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#5664F5] text-white">
+                            <CreditCard className="h-4 w-4" />
+                          </span>
+                        ) : (
+                          <ProviderAvatar src={opt.logo || ''} name={opt.label} sizeClass="h-8 w-8" />
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-bold">{opt.label}</span>
+                            {idx === 0 && (
+                              <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-black text-[var(--positive-text)]">
+                                MELHOR
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-[11px] text-[var(--text-muted)]">
+                            R$ 1 = $ {formatArs(result.effectiveRate)}
+                            {opt.hasFees ? ' • com taxas' : ''}
+                          </span>
                         </span>
-                      </span>
-                      <span className="text-right text-sm font-black tabular-nums">
-                        $ {formatArs(result.ars, 0)}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                        <span className="text-right text-sm font-black tabular-nums">
+                          {isReverse ? `R$ ${formatBrl(result.brl)}` : `$ ${formatArs(result.ars, 0)}`}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
       )}
 
-      {/* Salvar gasto (bottom sheet) */}
+      {/* Salvar gasto (com seleção de Conta ARS ou BRL) */}
       {isSaveOpen && selectedResult && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
@@ -486,7 +815,9 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
               <div>
                 <h2 className="text-base font-black">Salvar gasto da viagem</h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  R$ {formatTypedBrl(amountRaw)} • $ {formatArs(selectedResult.ars)} • {selected?.label}
+                  R$ {formatBrl(selectedResult.brl / (splitPeople > 1 ? splitPeople : 1))} • ${' '}
+                  {formatArs(selectedResult.ars / (splitPeople > 1 ? splitPeople : 1))}
+                  {splitPeople > 1 ? ` (sua parte ÷${splitPeople})` : ''}
                 </p>
               </div>
               <button
@@ -498,7 +829,39 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <label className="block text-xs font-bold text-[var(--text-secondary)]" htmlFor="expense-desc">
+
+            <p className="text-xs font-bold text-[var(--text-secondary)]">Em qual conta lançar?</p>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSaveAccountType('ars')}
+                className={`rounded-2xl border p-2.5 text-left transition ${
+                  saveAccountType === 'ars'
+                    ? 'border-[#5664F5] bg-[#5664F5]/12 text-[var(--text-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <span className="block text-xs font-black">🇦🇷 Pagar em Pesos</span>
+                <span className="block text-[10px] opacity-80">Atualiza pelo dólar do banco</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSaveAccountType('brl')}
+                className={`rounded-2xl border p-2.5 text-left transition ${
+                  saveAccountType === 'brl'
+                    ? 'border-emerald-500 bg-emerald-500/12 text-[var(--text-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <span className="block text-xs font-black">🇧🇷 Pagar em Reais</span>
+                <span className="block text-[10px] opacity-80">Atualiza pelo dólar + IOF</span>
+              </button>
+            </div>
+
+            <label
+              className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
+              htmlFor="expense-desc"
+            >
               Descrição (opcional)
             </label>
             <input

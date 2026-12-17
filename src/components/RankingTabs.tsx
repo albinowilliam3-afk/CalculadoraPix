@@ -8,8 +8,10 @@ import {
   Check,
   Clock,
   CreditCard,
+  Filter,
 } from 'lucide-react';
 import { formatArs, formatPct, formatUsd } from '../lib/formatters';
+import type { MyAppsState } from '../lib/myApps';
 import type {
   PixProviderNormalized,
   UsdMarketType,
@@ -25,6 +27,8 @@ interface RankingTabsProps {
   activeOficialRate: number;
   selectedBankSlug: string | 'manual';
   selectedPixSlug: string;
+  myApps?: MyAppsState;
+  onToggleMyApps?: () => void;
   onSelectPixRateForHero: (slug: string, rate: number, providerName: string) => void;
   onSelectOficialBank: (slug: string, bankName: string, ask: number) => void;
 }
@@ -37,6 +41,8 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
   activeOficialRate,
   selectedBankSlug,
   selectedPixSlug,
+  myApps,
+  onToggleMyApps,
   onSelectPixRateForHero,
   onSelectOficialBank,
 }) => {
@@ -74,7 +80,11 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
     });
   };
 
+  const myAppsSet =
+    myApps?.enabled && myApps.slugs.length > 0 ? new Set(myApps.slugs) : null;
+
   const visiblePix = pixProviders.filter((p) => {
+    if (myAppsSet && !myAppsSet.has(p.slug)) return false;
     if (pixFilter === 'direct') {
       return !p.isEstimatedArs;
     }
@@ -96,6 +106,7 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
   );
 
   const visibleUsd = usdProviders.filter((u) => {
+    if (myAppsSet && !myAppsSet.has(u.slug)) return false;
     const typeNorm = u.usdType.toLowerCase();
     if (usdFilter === 'Oficial') return typeNorm === 'oficial';
     if (usdFilter === 'MEP') return typeNorm === 'mep';
@@ -174,6 +185,26 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
           </span>
         </button>
       </div>
+
+      {myApps && onToggleMyApps && (
+        <div className="mt-3 flex justify-center">
+          <button
+            type="button"
+            onClick={onToggleMyApps}
+            aria-pressed={myApps.enabled}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-extrabold transition active:scale-95 ${
+              myApps.enabled
+                ? 'bg-[#5664F5] text-white shadow-sm'
+                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+            }`}
+          >
+            <Filter className="h-3 w-3" />
+            {myApps.enabled
+              ? `Mostrando só meus apps (${myApps.slugs.length})`
+              : `Filtrar só meus apps (${myApps.slugs.length})`}
+          </button>
+        </div>
+      )}
 
       {/* ===================================================================
           ABA 1: RANKING PIX + BANNER DO CARTÃO
