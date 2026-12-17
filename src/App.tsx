@@ -16,6 +16,7 @@ import { WhereToBuyUsdSection } from './components/WhereToBuyUsdSection';
 import {
   CALIBRATED_FALLBACK_BUNDLE,
   fetchLiveMarketBundle,
+  filterRealPixProviders,
   loadCachedMarketBundle,
 } from './lib/apiService';
 import {
@@ -1158,7 +1159,11 @@ export const App: React.FC = () => {
     market.spotEurUsd?.bid && market.spotEurUsd.bid > 0.5
       ? market.spotEurUsd.bid
       : EMPIRICAL_EUR_TO_USD_CARD_RATE;
-  const bestPixArs = market.pixProviders[0]?.effectiveArsPerBrl ?? activePixRate;
+  const realPixList = useMemo(
+    () => filterRealPixProviders(market.pixProviders),
+    [market.pixProviders]
+  );
+  const bestPixArs = realPixList[0]?.effectiveArsPerBrl ?? activePixRate;
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -1195,6 +1200,7 @@ export const App: React.FC = () => {
         {activeTab === 'quick' && (
           <QuickCalculator
             pixProviders={market.pixProviders}
+            oficialBanks={market.oficialBanks}
             activeOficialRate={activeOficialRate}
             activeBankName={activeBankName}
             selectedBankSlug={userState.selectedBankSlug}
@@ -1206,6 +1212,12 @@ export const App: React.FC = () => {
             onToggleMyAppsEnabled={handleToggleMyAppsEnabled}
             onToggleMyAppSlug={handleToggleMyAppSlug}
             onSelectMethod={handleSelectQuickMethod}
+            onSelectBank={(slug) =>
+              setUserState((prev) => ({
+                ...prev,
+                selectedBankSlug: slug,
+              }))
+            }
             onSaveExpense={handleSaveExpense}
           />
         )}

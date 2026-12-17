@@ -32,9 +32,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   <nav
     aria-label="Navegação principal"
     style={{ backgroundColor: 'var(--bg-header)' }}
-    className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-subtle)] backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+    className="fixed inset-x-0 bottom-0 z-40 rounded-t-[26px] border-t border-[var(--border-subtle)] shadow-[0_-8px_28px_-12px_rgba(15,23,42,0.12)] backdrop-blur-2xl pb-[env(safe-area-inset-bottom)]"
   >
-    <ul className="mx-auto grid max-w-lg grid-cols-5 gap-0.5 px-1.5 py-1.5">
+    <ul className="mx-auto grid max-w-lg grid-cols-5 gap-1 px-2 py-2">
       {APP_TABS.map(({ id, label, Icon }) => {
         const isActive = id === active;
         return (

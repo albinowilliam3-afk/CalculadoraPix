@@ -160,6 +160,26 @@ function isArgentineBankSlug(slug: string): boolean {
   );
 }
 
+/**
+ * Filtra apenas carteiras/apps que realmente oferecem pagamento/transferência via Pix
+ * (mais Banco Galicia MODO e Banco Credicoop). Remove bancos tradicionais argentinos
+ * (ex: Banco Macro, Santander, Patagonia, Hipotecario, Ciudad, Supervielle, ICBC, Buepp)
+ * que aparecem no agregador apenas como estimativa de câmbio Oficial CBU e NÃO fazem envio Pix.
+ */
+export function filterRealPixProviders(
+  providers: PixProviderNormalized[]
+): PixProviderNormalized[] {
+  return providers.filter((p) => {
+    if (p.slug === 'banco-galicia' || p.slug === 'banco-credicoop') {
+      return true;
+    }
+    if (p.estimationBasis === 'Oficial CBU' || isArgentineBankSlug(p.slug)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 export function normalizeComparaPix(
   raw: RawComparaPixResponse,
   usdProviders: UsdProviderQuote[],

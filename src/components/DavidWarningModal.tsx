@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Dices, RotateCcw, X } from 'lucide-react';
 import { formatArs, formatBrl, formatUsd } from '../lib/formatters';
 import { attachDialogFallbacks, closeTopLayerDialog } from '../lib/topLayerDialog';
+import { useBodyScrollLock } from './BottomSheet';
 
 interface DavidWarningModalProps {
   isOpen: boolean;
@@ -92,6 +93,7 @@ export const DavidWarningModal: React.FC<DavidWarningModalProps> = ({
   onNextVariant,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useBodyScrollLock(isOpen);
   const [shakeKey, setShakeKey] = useState(0);
   const [isShaking, setIsShaking] = useState(true);
 

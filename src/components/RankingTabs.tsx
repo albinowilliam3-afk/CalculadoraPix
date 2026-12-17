@@ -10,6 +10,7 @@ import {
   CreditCard,
   Filter,
 } from 'lucide-react';
+import { filterRealPixProviders } from '../lib/apiService';
 import { formatArs, formatPct, formatUsd } from '../lib/formatters';
 import type { MyAppsState } from '../lib/myApps';
 import type {
@@ -47,7 +48,7 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
   onSelectOficialBank,
 }) => {
   const [activeTab, setActiveTab] = useState<'pix' | 'dolar'>('pix');
-  const [pixFilter, setPixFilter] = useState<'wallets' | 'direct' | 'all'>('wallets');
+  const [pixFilter, setPixFilter] = useState<'wallets' | 'direct'>('wallets');
   const [usdFilter, setUsdFilter] = useState<'Oficial' | 'MEP' | 'CriptoCCL' | 'all'>(
     'Oficial'
   );
@@ -83,17 +84,12 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
   const myAppsSet =
     myApps?.enabled && myApps.slugs.length > 0 ? new Set(myApps.slugs) : null;
 
-  const visiblePix = pixProviders.filter((p) => {
+  const realPixProviders = filterRealPixProviders(pixProviders);
+
+  const visiblePix = realPixProviders.filter((p) => {
     if (myAppsSet && !myAppsSet.has(p.slug)) return false;
     if (pixFilter === 'direct') {
       return !p.isEstimatedArs;
-    }
-    if (pixFilter === 'wallets') {
-      return (
-        p.estimationBasis !== 'Oficial CBU' ||
-        p.slug === 'banco-credicoop' ||
-        p.slug === 'banco-galicia'
-      );
     }
     return true;
   });
@@ -225,19 +221,18 @@ export const RankingTabs: React.FC<RankingTabsProps> = ({
               Carteiras Pix ({visiblePix.length})
             </h3>
 
-            <div className="bank-subtle flex items-center gap-0.5 rounded-xl p-0.5">
+            <div className="bank-subtle flex items-center gap-0.5 rounded-full p-0.5">
               {(
                 [
-                  { id: 'wallets', label: 'Carteiras' },
+                  { id: 'wallets', label: 'Todos Pix' },
                   { id: 'direct', label: 'ARS Direto' },
-                  { id: 'all', label: '+Bancos' },
                 ] as const
               ).map((filterItem) => (
                 <button
                   key={filterItem.id}
                   type="button"
                   onClick={() => setPixFilter(filterItem.id)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
                     pixFilter === filterItem.id
                       ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -520,7 +515,6 @@ const PixRow: React.FC<PixRowProps> = ({
   const rate = provider.effectiveArsPerBrl ?? 0;
   const diffArs = rate - cardReferenceRate;
   const diffPct = cardReferenceRate > 0 ? (diffArs / cardReferenceRate) * 100 : 0;
-  const isArq = provider.slug === 'arq';
 
   return (
     <div
@@ -535,10 +529,8 @@ const PixRow: React.FC<PixRowProps> = ({
       }}
       className={`flex items-center justify-between gap-2.5 rounded-2xl p-2.5 transition cursor-pointer active:scale-[0.99] ${
         isSelected
-          ? 'bg-emerald-500/[0.09] ring-1 ring-emerald-500/40'
-          : isArq
-            ? 'bg-[#5664F5]/[0.06] ring-1 ring-[#5664F5]/20'
-            : 'hover:bg-[var(--bg-subtle)]'
+          ? 'bg-[#5664F5]/[0.10] ring-1 ring-[#5664F5]/40'
+          : 'hover:bg-[var(--bg-subtle)]'
       }`}
     >
       <div className="flex items-center gap-3 min-w-0">

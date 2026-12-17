@@ -17,7 +17,6 @@ import {
   TrendingUp,
   Upload,
   Wallet,
-  X,
 } from 'lucide-react';
 import { EMPIRICAL_EUR_TO_USD_CARD_RATE, roundUp2Decimals } from '../lib/calculator';
 import {
@@ -52,6 +51,7 @@ import {
   type TripsStore,
 } from '../lib/trip';
 import type { UsdProviderQuote } from '../types/finance';
+import { BottomSheet } from './BottomSheet';
 import { ProviderAvatar } from './ProviderAvatar';
 
 interface TripViewProps {
@@ -1308,576 +1308,476 @@ export const TripView: React.FC<TripViewProps> = ({
         </div>
       )}
 
-      {/* Modal: Gerenciar viagens + Participante + Backup JSON */}
-      {isTripSwitcherOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsTripSwitcherOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Gerenciar viagens e backup"
-            onClick={(e) => e.stopPropagation()}
-            className="bank-surface max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-base font-black">Minhas viagens &amp; Backup</h3>
-              <button
-                type="button"
-                onClick={() => setIsTripSwitcherOpen(false)}
-                aria-label="Fechar"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <ul className="space-y-1.5">
-              {store.trips.map((t) => {
-                const isAct = t.id === activeTrip.id;
-                return (
-                  <li key={t.id} className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectTrip(t.id);
-                        setIsTripSwitcherOpen(false);
-                      }}
-                      className={`flex flex-1 items-center justify-between rounded-2xl px-3.5 py-3 text-left ${
-                        isAct
-                          ? 'bg-[#5664F5]/12 ring-1 ring-[var(--border-strong)]'
-                          : 'bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      <div>
-                        <span className="block text-sm font-extrabold">{t.name}</span>
-                        <span className="block text-[11px] text-[var(--text-muted)]">
-                          {t.expenses.length} {t.expenses.length === 1 ? 'gasto' : 'gastos'}
-                          {t.days ? ` • ${t.days} dias` : ''}
-                        </span>
-                      </div>
-                      {isAct && <Check className="h-4 w-4 text-[var(--brand-primary)]" />}
-                    </button>
-                    {store.trips.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTrip(t.id)}
-                        aria-label={`Excluir viagem ${t.name}`}
-                        className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-rose-500"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-
-            {/* Criar nova viagem */}
-            <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
-              <label
-                className="block text-xs font-bold text-[var(--text-secondary)]"
-                htmlFor="new-trip-name"
-              >
-                Criar nova viagem
-              </label>
-              <div className="mt-1.5 flex gap-2">
-                <input
-                  id="new-trip-name"
-                  type="text"
-                  maxLength={40}
-                  value={newTripName}
-                  onChange={(e) => setNewTripName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleCreateTripSubmit();
-                  }}
-                  placeholder="Ex.: Rio Dez/26"
-                  className="bank-input min-w-0 flex-1 rounded-xl px-3 py-2 text-sm outline-none"
-                />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={newTripDays}
-                  onChange={(e) => setNewTripDays(e.target.value)}
-                  placeholder="Dias"
-                  className="bank-input w-16 rounded-xl px-2 py-2 text-center text-sm outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleCreateTripSubmit}
-                  disabled={!newTripName.trim()}
-                  className="rounded-xl bg-[#5664F5] px-3.5 text-xs font-extrabold text-white disabled:opacity-40"
-                >
-                  Criar
-                </button>
-              </div>
-            </div>
-
-            {/* Nome da 2ª pessoa para rachar gastos */}
-            <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
-              <label
-                className="block text-xs font-bold text-[var(--text-secondary)]"
-                htmlFor="partner-name-input"
-              >
-                Rachar gastos com (opcional)
-              </label>
-              <div className="mt-1.5 flex gap-2">
-                <input
-                  id="partner-name-input"
-                  type="text"
-                  maxLength={24}
-                  value={partnerNameInput}
-                  onChange={(e) => setPartnerNameInput(e.target.value)}
-                  placeholder="Ex.: David"
-                  className="bank-input flex-1 rounded-xl px-3 py-2 text-sm outline-none"
-                />
+      {/* BottomSheet com scroll lock: Gerenciar viagens + Participante + Backup JSON */}
+      <BottomSheet
+        isOpen={isTripSwitcherOpen}
+        onClose={() => setIsTripSwitcherOpen(false)}
+        title="Minhas viagens & Backup"
+        subtitle="Alterne viagens, personalize com quem racha gastos ou exporte seu backup"
+      >
+        <ul className="space-y-1.5">
+          {store.trips.map((t) => {
+            const isAct = t.id === activeTrip.id;
+            return (
+              <li key={t.id} className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    const clean = partnerNameInput.trim() || 'Parceiro(a)';
-                    onUpdateTripMeta({ participants: [participants[0], clean] });
-                    setBackupFeedback(`Participante atualizado para "${clean}"`);
+                    onSelectTrip(t.id);
+                    setIsTripSwitcherOpen(false);
                   }}
-                  className="rounded-xl bg-[var(--bg-subtle)] px-3.5 text-xs font-extrabold text-[var(--text-primary)]"
-                >
-                  Salvar
-                </button>
-              </div>
-            </div>
-
-            {/* Backup e Restauração JSON */}
-            <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
-              <p className="text-xs font-bold text-[var(--text-secondary)]">
-                Backup de segurança (salve para não perder ao trocar de celular)
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadBackup}
-                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 text-xs font-extrabold text-[var(--text-primary)]"
-                >
-                  <Download className="h-4 w-4" /> Exportar JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 text-xs font-extrabold text-[var(--text-primary)]"
-                >
-                  <Upload className="h-4 w-4" /> Restaurar JSON
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportBackupFile}
-                  className="hidden"
-                />
-              </div>
-              {backupFeedback && (
-                <p className="mt-2 text-xs font-bold text-[var(--positive-text)]">
-                  {backupFeedback}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Configurar Banco (ARS) ou Perfil (BRL) */}
-      {isAccountConfigOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsAccountConfigOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Configurar cotação da conta"
-            onClick={(e) => e.stopPropagation()}
-            className="bank-surface max-h-[80dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black">
-                  {accountTab === 'ars'
-                    ? 'Qual banco você usa para pagar em Pesos?'
-                    : 'Qual conta/cartão você usa em Reais?'}
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {accountTab === 'ars'
-                    ? 'A fatura em US$ atualiza ao vivo pela venda do dólar desse banco'
-                    : 'Aplica dólar comercial ao vivo + spread e IOF de 3,5% (Decreto 12.499/25)'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAccountConfigOpen(false)}
-                aria-label="Fechar"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {accountTab === 'ars' ? (
-              <ul className="space-y-1.5">
-                {oficialBanks.map((b) => {
-                  const isSel = b.slug === selectedBank?.slug;
-                  return (
-                    <li key={b.slug}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onUpdateTripBank(b.slug);
-                          setIsAccountConfigOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left ${
-                          isSel
-                            ? 'bg-[#5664F5]/12 ring-1 ring-[var(--border-strong)]'
-                            : 'hover:bg-[var(--bg-subtle)]'
-                        }`}
-                      >
-                        <ProviderAvatar src={b.logoUrl} name={b.prettyName} sizeClass="h-8 w-8" />
-                        <span className="min-w-0 flex-1 truncate text-sm font-bold">
-                          {b.prettyName}
-                        </span>
-                        <span className="text-sm font-black tabular-nums">
-                          $ {formatArs(b.ask || 0, 2)}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <ul className="space-y-2">
-                {BRL_ACCOUNT_PROFILES.map((p) => {
-                  const isSel = p.id === activeTrip.brlProfileId;
-                  const rate = computeBrlEffectiveUsdRate(spotUsdBrl, p.id);
-                  return (
-                    <li key={p.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onUpdateTripBrlProfile(p.id);
-                          setIsAccountConfigOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left ${
-                          isSel
-                            ? 'bg-emerald-500/12 ring-1 ring-emerald-500/40'
-                            : 'hover:bg-[var(--bg-subtle)]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-extrabold">{p.name}</span>
-                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-black text-[var(--positive-text)]">
-                              {p.badge}
-                            </span>
-                          </div>
-                          <span className="block text-[11px] text-[var(--text-muted)]">
-                            {p.description}
-                          </span>
-                        </div>
-                        <span className="shrink-0 text-right text-sm font-black tabular-nums">
-                          R$ {formatBrl(rate)}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Lançar novo gasto (com moeda + quem pagou) */}
-      {isAddOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsAddOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Lançar novo gasto"
-            onClick={(e) => e.stopPropagation()}
-            className="bank-surface max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black">
-                  {accountTab === 'ars'
-                    ? '🇦🇷 Novo gasto (Conta em Pesos)'
-                    : '🇧🇷 Novo gasto (Conta em Reais)'}
-                </h3>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {addCurrency === (accountTab === 'ars' ? 'ARS' : 'BRL')
-                    ? `Gasto fixo direto em ${addCurrency}`
-                    : 'Converte para US$ na hora e atualiza ao vivo'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAddOpen(false)}
-                aria-label="Fechar"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {allowedCurrencies.map((cur) => (
-                <button
-                  key={cur}
-                  type="button"
-                  onClick={() => setAddCurrency(cur)}
-                  className={`min-h-[38px] rounded-xl text-xs font-extrabold transition ${
-                    addCurrency === cur
-                      ? accountTab === 'ars'
-                        ? 'bg-[#5664F5] text-white'
-                        : 'bg-emerald-600 text-white'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                  className={`flex flex-1 items-center justify-between rounded-2xl px-3.5 py-3 text-left ${
+                    isAct
+                      ? 'bg-[#5664F5]/12 ring-1 ring-[var(--border-strong)]'
+                      : 'bg-[var(--bg-subtle)]'
                   }`}
                 >
-                  {cur === 'BRL'
-                    ? '🇧🇷 R$'
-                    : cur === 'USD'
-                      ? '🇺🇸 US$'
-                      : cur === 'EUR'
-                        ? '🇪🇺 €'
-                        : '🇦🇷 ARS'}
+                  <div>
+                    <span className="block text-sm font-extrabold">{t.name}</span>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      {t.expenses.length} {t.expenses.length === 1 ? 'gasto' : 'gastos'}
+                      {t.days ? ` • ${t.days} dias` : ''}
+                    </span>
+                  </div>
+                  {isAct && <Check className="h-4 w-4 text-[var(--brand-primary)]" />}
                 </button>
-              ))}
-            </div>
-
-            <label
-              className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
-              htmlFor="trip-add-amount"
-            >
-              Valor em {addCurrency}
-            </label>
-            <input
-              id="trip-add-amount"
-              type="text"
-              inputMode="decimal"
-              value={addAmountInput}
-              onChange={(e) => setAddAmountInput(formatLiveGroupedInput(e.target.value))}
-              placeholder={addCurrency === 'ARS' ? 'Ex.: 45.000' : 'Ex.: 1.500,00'}
-              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-lg font-black outline-none"
-            />
-
-            {addPreview && (
-              <div className="mt-2 rounded-xl bg-[var(--bg-subtle)] px-3 py-2 text-xs font-bold text-[var(--text-secondary)] tabular-nums">
-                {addPreview.usdLocked ? (
-                  <>
-                    Trava{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      US$ {formatUsd(addPreview.usdLocked)}
-                    </strong>{' '}
-                    na fatura → hoje dá{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {accountTab === 'ars'
-                        ? `$ ${formatArs(addPreview.arsNow)}`
-                        : `R$ ${formatBrl(addPreview.brlNow)}`}
-                    </strong>
-                  </>
-                ) : (
-                  <>
-                    Gasto fixo em {addCurrency}:{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {formatOriginalAmount(addPreview.val, addCurrency)}
-                    </strong>
-                  </>
-                )}
-              </div>
-            )}
-
-            <label
-              className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
-              htmlFor="trip-add-desc"
-            >
-              Descrição (opcional)
-            </label>
-            <input
-              id="trip-add-desc"
-              type="text"
-              maxLength={60}
-              value={addDescInput}
-              onChange={(e) => setAddDescInput(e.target.value)}
-              placeholder="Ex.: Jantar, Uber, Hotel..."
-              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-sm outline-none"
-            />
-
-            {/* Quem pagou (rachar gastos) */}
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[var(--text-secondary)]">Pago por:</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    { id: 'me', label: participants[0] },
-                    { id: 'partner', label: participants[1] },
-                  ] as const
-                ).map((p) => (
+                {store.trips.length > 1 && (
                   <button
-                    key={p.id}
                     type="button"
-                    onClick={() => setAddPaidBy(p.id)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                      addPaidBy === p.id
-                        ? accountTab === 'ars'
-                          ? 'bg-[#5664F5] text-white'
-                          : 'bg-emerald-600 text-white'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                    }`}
+                    onClick={() => onDeleteTrip(t.id)}
+                    aria-label={`Excluir viagem ${t.name}`}
+                    className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-rose-500"
                   >
-                    {p.label}
+                    <Trash2 className="h-4 w-4" />
                   </button>
-                ))}
-              </div>
-            </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
 
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {EXPENSE_CATEGORIES.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setAddCatInput(c.id)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${
-                    addCatInput === c.id
-                      ? accountTab === 'ars'
-                        ? 'bg-[#5664F5] text-white'
-                        : 'bg-emerald-600 text-white'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {c.emoji} {c.label}
-                </button>
-              ))}
-            </div>
-
+        <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+          <label
+            className="block text-xs font-bold text-[var(--text-secondary)]"
+            htmlFor="new-trip-name"
+          >
+            Criar nova viagem
+          </label>
+          <div className="mt-1.5 flex gap-2">
+            <input
+              id="new-trip-name"
+              type="text"
+              maxLength={40}
+              value={newTripName}
+              onChange={(e) => setNewTripName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleCreateTripSubmit();
+              }}
+              placeholder="Ex.: Rio Dez/26"
+              className="bank-input min-w-0 flex-1 rounded-2xl px-3.5 py-2 text-sm outline-none"
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              value={newTripDays}
+              onChange={(e) => setNewTripDays(e.target.value)}
+              placeholder="Dias"
+              className="bank-input w-16 rounded-2xl px-2 py-2 text-center text-sm outline-none"
+            />
             <button
               type="button"
-              onClick={handleConfirmAdd}
-              disabled={!addPreview}
-              className={`mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold text-white disabled:opacity-40 ${
-                accountTab === 'ars' ? 'bg-[#5664F5]' : 'bg-emerald-600'
-              }`}
+              onClick={handleCreateTripSubmit}
+              disabled={!newTripName.trim()}
+              className="rounded-2xl bg-[#5664F5] px-3.5 text-xs font-extrabold text-white disabled:opacity-40"
             >
-              <Check className="h-4 w-4" /> Salvar na conta
+              Criar
             </button>
           </div>
         </div>
-      )}
 
-      {/* Modal: Configurar Alertas de Limite de Gastos */}
-      {isAlertModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsAlertModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Alerta de limite de gastos"
-            onClick={(e) => e.stopPropagation()}
-            className="bank-surface w-full max-w-lg rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+          <label
+            className="block text-xs font-bold text-[var(--text-secondary)]"
+            htmlFor="partner-name-input"
           >
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black">
-                  🔔 Alerta de gastos ({accountTab === 'ars' ? 'Pesos' : 'Reais'})
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Avisa automaticamente se você cruzar o limite — inclusive se o dólar subir sem
-                  novas compras
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAlertModalOpen(false)}
-                aria-label="Fechar"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <label
-              className="block text-xs font-bold text-[var(--text-secondary)]"
-              htmlFor="spending-alert-local"
-            >
-              {accountTab === 'ars'
-                ? 'Avisar se o total em Pesos cruzar ($ ARS — sensível à cotação)'
-                : 'Avisar se o total em Reais cruzar (R$ BRL — sensível à cotação)'}
-            </label>
+            Rachar gastos com (opcional)
+          </label>
+          <div className="mt-1.5 flex gap-2">
             <input
-              id="spending-alert-local"
+              id="partner-name-input"
               type="text"
-              inputMode="decimal"
-              value={alertLocalLimitInput}
-              onChange={(e) => setAlertLocalLimitInput(formatLiveGroupedInput(e.target.value))}
-              placeholder={accountTab === 'ars' ? 'Ex.: 100.000' : 'Ex.: 1.500'}
-              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-base font-black outline-none"
+              maxLength={24}
+              value={partnerNameInput}
+              onChange={(e) => setPartnerNameInput(e.target.value)}
+              placeholder="Ex.: David"
+              className="bank-input flex-1 rounded-2xl px-3.5 py-2 text-sm outline-none"
             />
-
-            <label
-              className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
-              htmlFor="spending-alert-usd"
+            <button
+              type="button"
+              onClick={() => {
+                const clean = partnerNameInput.trim() || 'Parceiro(a)';
+                onUpdateTripMeta({ participants: [participants[0], clean] });
+                setBackupFeedback(`Participante atualizado para "${clean}"`);
+              }}
+              className="rounded-2xl bg-[var(--bg-subtle)] px-3.5 text-xs font-extrabold text-[var(--text-primary)]"
             >
-              Avisar se a fatura em dólar cruzar (US$ USD)
-            </label>
-            <input
-              id="spending-alert-usd"
-              type="text"
-              inputMode="decimal"
-              value={alertUsdLimitInput}
-              onChange={(e) => setAlertUsdLimitInput(formatLiveGroupedInput(e.target.value))}
-              placeholder="Ex.: 200"
-              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-base font-black outline-none"
-            />
-
-            <div className="mt-4 flex gap-2">
-              {hasActiveAccountAlertConfig && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (accountTab === 'ars') {
-                      onUpdateSpendingAlerts({
-                        ...activeSpendingAlerts,
-                        arsLimitArs: null,
-                        arsLimitUsd: null,
-                      });
-                    } else {
-                      onUpdateSpendingAlerts({
-                        ...activeSpendingAlerts,
-                        brlLimitBrl: null,
-                        brlLimitUsd: null,
-                      });
-                    }
-                    setIsAlertModalOpen(false);
-                  }}
-                  className="min-h-[46px] rounded-2xl bg-[var(--bg-subtle)] px-4 text-xs font-extrabold text-rose-500"
-                >
-                  Desativar
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleSaveSpendingAlerts}
-                className={`flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-extrabold text-white ${
-                  accountTab === 'ars' ? 'bg-[#5664F5]' : 'bg-emerald-600'
-                }`}
-              >
-                <Check className="h-4 w-4" /> Salvar alerta
-              </button>
-            </div>
+              Salvar
+            </button>
           </div>
         </div>
-      )}
+
+        <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+          <p className="text-xs font-bold text-[var(--text-secondary)]">
+            Backup de segurança (salve para não perder ao trocar de celular)
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadBackup}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl bg-[var(--bg-subtle)] px-3 text-xs font-extrabold text-[var(--text-primary)]"
+            >
+              <Download className="h-4 w-4" /> Exportar JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl bg-[var(--bg-subtle)] px-3 text-xs font-extrabold text-[var(--text-primary)]"
+            >
+              <Upload className="h-4 w-4" /> Restaurar JSON
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportBackupFile}
+              className="hidden"
+            />
+          </div>
+          {backupFeedback && (
+            <p className="mt-2 text-xs font-bold text-[var(--positive-text)]">{backupFeedback}</p>
+          )}
+        </div>
+      </BottomSheet>
+
+      {/* BottomSheet com scroll lock: Configurar Banco (ARS) ou Perfil (BRL) */}
+      <BottomSheet
+        isOpen={isAccountConfigOpen}
+        onClose={() => setIsAccountConfigOpen(false)}
+        title={
+          accountTab === 'ars'
+            ? 'Qual banco você usa para pagar em Pesos?'
+            : 'Qual conta/cartão você usa em Reais?'
+        }
+        subtitle={
+          accountTab === 'ars'
+            ? 'A fatura em US$ atualiza ao vivo pela venda do dólar desse banco'
+            : 'Aplica dólar comercial ao vivo + spread e IOF de 3,5% (Decreto 12.499/25)'
+        }
+      >
+        {accountTab === 'ars' ? (
+          <ul className="space-y-1.5">
+            {oficialBanks.map((b) => {
+              const isSel = b.slug === selectedBank?.slug;
+              return (
+                <li key={b.slug}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateTripBank(b.slug);
+                      setIsAccountConfigOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left ${
+                      isSel
+                        ? 'bg-[#5664F5]/12 ring-1 ring-[var(--border-strong)]'
+                        : 'hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <ProviderAvatar src={b.logoUrl} name={b.prettyName} sizeClass="h-8 w-8" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-bold">
+                      {b.prettyName}
+                    </span>
+                    <span className="text-sm font-black tabular-nums">
+                      $ {formatArs(b.ask || 0, 2)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <ul className="space-y-2">
+            {BRL_ACCOUNT_PROFILES.map((p) => {
+              const isSel = p.id === activeTrip.brlProfileId;
+              const rate = computeBrlEffectiveUsdRate(spotUsdBrl, p.id);
+              return (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateTripBrlProfile(p.id);
+                      setIsAccountConfigOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left ${
+                      isSel
+                        ? 'bg-emerald-500/12 ring-1 ring-emerald-500/40'
+                        : 'hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-extrabold">{p.name}</span>
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-black text-[var(--positive-text)]">
+                          {p.badge}
+                        </span>
+                      </div>
+                      <span className="block text-[11px] text-[var(--text-muted)]">
+                        {p.description}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-right text-sm font-black tabular-nums">
+                      R$ {formatBrl(rate)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </BottomSheet>
+
+      {/* BottomSheet com scroll lock: Lançar novo gasto */}
+      <BottomSheet
+        isOpen={isAddOpen}
+        onClose={() => setIsAddOpen(false)}
+        title={
+          accountTab === 'ars'
+            ? '🇦🇷 Novo gasto (Conta em Pesos)'
+            : '🇧🇷 Novo gasto (Conta em Reais)'
+        }
+        subtitle={
+          addCurrency === (accountTab === 'ars' ? 'ARS' : 'BRL')
+            ? `Gasto fixo direto em ${addCurrency}`
+            : 'Converte para US$ na hora e atualiza ao vivo'
+        }
+      >
+        <div className="grid grid-cols-4 gap-1.5">
+          {allowedCurrencies.map((cur) => (
+            <button
+              key={cur}
+              type="button"
+              onClick={() => setAddCurrency(cur)}
+              className={`min-h-[38px] rounded-2xl text-xs font-extrabold transition ${
+                addCurrency === cur
+                  ? accountTab === 'ars'
+                    ? 'bg-[#5664F5] text-white'
+                    : 'bg-emerald-600 text-white'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              {cur === 'BRL'
+                ? '🇧🇷 R$'
+                : cur === 'USD'
+                  ? '🇺🇸 US$'
+                  : cur === 'EUR'
+                    ? '🇪🇺 €'
+                    : '🇦🇷 ARS'}
+            </button>
+          ))}
+        </div>
+
+        <label
+          className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
+          htmlFor="trip-add-amount"
+        >
+          Valor em {addCurrency}
+        </label>
+        <input
+          id="trip-add-amount"
+          type="text"
+          inputMode="decimal"
+          value={addAmountInput}
+          onChange={(e) => setAddAmountInput(formatLiveGroupedInput(e.target.value))}
+          placeholder={addCurrency === 'ARS' ? 'Ex.: 45.000' : 'Ex.: 1.500,00'}
+          className="bank-input mt-1 w-full rounded-2xl px-3.5 py-2.5 text-lg font-black outline-none"
+        />
+
+        {addPreview && (
+          <div className="mt-2 rounded-2xl bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-bold text-[var(--text-secondary)] tabular-nums">
+            {addPreview.usdLocked ? (
+              <>
+                Trava{' '}
+                <strong className="text-[var(--text-primary)]">
+                  US$ {formatUsd(addPreview.usdLocked)}
+                </strong>{' '}
+                na fatura → hoje dá{' '}
+                <strong className="text-[var(--text-primary)]">
+                  {accountTab === 'ars'
+                    ? `$ ${formatArs(addPreview.arsNow)}`
+                    : `R$ ${formatBrl(addPreview.brlNow)}`}
+                </strong>
+              </>
+            ) : (
+              <>
+                Gasto fixo em {addCurrency}:{' '}
+                <strong className="text-[var(--text-primary)]">
+                  {formatOriginalAmount(addPreview.val, addCurrency)}
+                </strong>
+              </>
+            )}
+          </div>
+        )}
+
+        <label
+          className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
+          htmlFor="trip-add-desc"
+        >
+          Descrição (opcional)
+        </label>
+        <input
+          id="trip-add-desc"
+          type="text"
+          maxLength={60}
+          value={addDescInput}
+          onChange={(e) => setAddDescInput(e.target.value)}
+          placeholder="Ex.: Jantar, Uber, Hotel..."
+          className="bank-input mt-1 w-full rounded-2xl px-3.5 py-2.5 text-sm outline-none"
+        />
+
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[var(--text-secondary)]">Pago por:</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { id: 'me', label: participants[0] },
+                { id: 'partner', label: participants[1] },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setAddPaidBy(p.id)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${
+                  addPaidBy === p.id
+                    ? accountTab === 'ars'
+                      ? 'bg-[#5664F5] text-white'
+                      : 'bg-emerald-600 text-white'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {EXPENSE_CATEGORIES.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setAddCatInput(c.id)}
+              className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                addCatInput === c.id
+                  ? accountTab === 'ars'
+                    ? 'bg-[#5664F5] text-white'
+                    : 'bg-emerald-600 text-white'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              {c.emoji} {c.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleConfirmAdd}
+          disabled={!addPreview}
+          className={`mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold text-white disabled:opacity-40 ${
+            accountTab === 'ars' ? 'bg-[#5664F5]' : 'bg-emerald-600'
+          }`}
+        >
+          <Check className="h-4 w-4" /> Salvar na conta
+        </button>
+      </BottomSheet>
+
+      {/* BottomSheet com scroll lock: Alerta de limite de gastos */}
+      <BottomSheet
+        isOpen={isAlertModalOpen}
+        onClose={() => setIsAlertModalOpen(false)}
+        title={`🔔 Alerta de gastos (${accountTab === 'ars' ? 'Pesos' : 'Reais'})`}
+        subtitle="Avisa automaticamente se você cruzar o limite — inclusive se o dólar subir sem novas compras"
+      >
+        <label
+          className="block text-xs font-bold text-[var(--text-secondary)]"
+          htmlFor="spending-alert-local"
+        >
+          {accountTab === 'ars'
+            ? 'Avisar se o total em Pesos cruzar ($ ARS — sensível à cotação)'
+            : 'Avisar se o total em Reais cruzar (R$ BRL — sensível à cotação)'}
+        </label>
+        <input
+          id="spending-alert-local"
+          type="text"
+          inputMode="decimal"
+          value={alertLocalLimitInput}
+          onChange={(e) => setAlertLocalLimitInput(formatLiveGroupedInput(e.target.value))}
+          placeholder={accountTab === 'ars' ? 'Ex.: 100.000' : 'Ex.: 1.500'}
+          className="bank-input mt-1 w-full rounded-2xl px-3.5 py-2.5 text-base font-black outline-none"
+        />
+
+        <label
+          className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
+          htmlFor="spending-alert-usd"
+        >
+          Avisar se a fatura em dólar cruzar (US$ USD)
+        </label>
+        <input
+          id="spending-alert-usd"
+          type="text"
+          inputMode="decimal"
+          value={alertUsdLimitInput}
+          onChange={(e) => setAlertUsdLimitInput(formatLiveGroupedInput(e.target.value))}
+          placeholder="Ex.: 200"
+          className="bank-input mt-1 w-full rounded-2xl px-3.5 py-2.5 text-base font-black outline-none"
+        />
+
+        <div className="mt-4 flex gap-2">
+          {hasActiveAccountAlertConfig && (
+            <button
+              type="button"
+              onClick={() => {
+                if (accountTab === 'ars') {
+                  onUpdateSpendingAlerts({
+                    ...activeSpendingAlerts,
+                    arsLimitArs: null,
+                    arsLimitUsd: null,
+                  });
+                } else {
+                  onUpdateSpendingAlerts({
+                    ...activeSpendingAlerts,
+                    brlLimitBrl: null,
+                    brlLimitUsd: null,
+                  });
+                }
+                setIsAlertModalOpen(false);
+              }}
+              className="min-h-[46px] rounded-2xl bg-[var(--bg-subtle)] px-4 text-xs font-extrabold text-rose-500"
+            >
+              Desativar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleSaveSpendingAlerts}
+            className={`flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-extrabold text-white ${
+              accountTab === 'ars' ? 'bg-[#5664F5]' : 'bg-emerald-600'
+            }`}
+          >
+            <Check className="h-4 w-4" /> Salvar alerta
+          </button>
+        </div>
+      </BottomSheet>
     </section>
   );
 };

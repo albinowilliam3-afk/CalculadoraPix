@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  filterRealPixProviders,
   normalizeComparaDolar,
   normalizeComparaPix,
   type RawComparaDolarItem,
@@ -210,4 +211,75 @@ test('normalizeComparaPix excludes stale entries and uses live official ask for 
   assert.ok(galiciaPix && galiciaPix.effectiveArsPerBrl);
   // 0.1785 * 1649.7 = ~294.47 (uses live pegged Galicia ask, not 1555)
   assert.ok(galiciaPix.effectiveArsPerBrl > 290 && galiciaPix.effectiveArsPerBrl < 300);
+});
+
+test('filterRealPixProviders excludes Argentine banks without real Pix (Macro, Santander, etc.)', () => {
+  const { usdProviders } = normalizeComparaDolar(
+    [
+      {
+        slug: 'banco-nacion',
+        name: 'banco-nacion',
+        prettyName: 'Banco Nación',
+        bid: 1605,
+        ask: 1655,
+        usdType: 'Oficial',
+        stale: false,
+        lastSeenAt: '2026-12-14T13:55:00.000Z',
+      },
+    ],
+    NOW_MS
+  );
+
+  const parsed = normalizeComparaPix(
+    {
+      arq: {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLARS', buy: 306.89 }],
+      },
+      'banco-galicia': {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLUSD', buy: 0.1785 }],
+      },
+      'banco-credicoop': {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLARS', buy: 298.5 }],
+      },
+      'banco-macro': {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLUSD', buy: 0.1782 }],
+      },
+      'banco-santander': {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLUSD', buy: 0.1782 }],
+      },
+      buepp: {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLUSD', buy: 0.1782 }],
+      },
+    },
+    usdProviders,
+    1645,
+    1700,
+    NOW_MS
+  );
+
+  const realPix = filterRealPixProviders(parsed.providers);
+  assert.equal(realPix.some((p) => p.slug === 'banco-macro'), false);
+  assert.equal(realPix.some((p) => p.slug === 'banco-santander'), false);
+  assert.equal(realPix.some((p) => p.slug === 'buepp'), false);
+  assert.equal(realPix.some((p) => p.slug === 'banco-galicia'), true);
+  assert.equal(realPix.some((p) => p.slug === 'banco-credicoop'), true);
+  assert.equal(realPix.some((p) => p.slug === 'arq'), true);
 });

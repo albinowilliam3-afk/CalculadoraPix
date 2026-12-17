@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { attachDialogFallbacks, closeTopLayerDialog } from '../lib/topLayerDialog';
+import { useBodyScrollLock } from './BottomSheet';
 
 interface InstallAppDialogProps {
   isOpen: boolean;
@@ -23,6 +24,7 @@ export const InstallAppDialog: React.FC<InstallAppDialogProps> = ({
   onClose,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useBodyScrollLock(isOpen);
 
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   const isIOS = /iPhone|iPad|iPod/i.test(ua);

@@ -11,7 +11,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { filterRealPixProviders } from '../lib/apiService';
 import { formatArs, formatBrl, parseFlexibleDecimal } from '../lib/formatters';
+import { useBodyScrollLock } from './BottomSheet';
 import type { ResolvedTheme, ThemePreference } from '../lib/theme';
 import { attachDialogFallbacks, closeTopLayerDialog } from '../lib/topLayerDialog';
 import type {
@@ -48,6 +50,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onRestoreLiveDefaults,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useBodyScrollLock(isOpen);
+  const realPixProviders = filterRealPixProviders(pixProviders);
   const [isResetting, setIsResetting] = useState(false);
   const [spreadInput, setSpreadInput] = useState(() =>
     (config.cardSpread * 100).toFixed(2).replace('.', ',')
@@ -264,7 +268,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 }}
                 className="bank-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-card)] cursor-pointer"
               >
-                {pixProviders.map((p) => (
+                {realPixProviders.map((p) => (
                   <option key={p.slug} value={p.slug}>
                     {p.prettyName} ($ {formatArs(p.effectiveArsPerBrl || 0)} / R$ 1)
                   </option>

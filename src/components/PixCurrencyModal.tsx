@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { ArrowRight, Sparkles, X } from 'lucide-react';
 import { PixDiamondIcon } from './ProviderAvatar';
 import { attachDialogFallbacks, closeTopLayerDialog } from '../lib/topLayerDialog';
+import { useBodyScrollLock } from './BottomSheet';
 
 interface PixCurrencyModalProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ export const PixCurrencyModal: React.FC<PixCurrencyModalProps> = ({
   currentCurrency,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useBodyScrollLock(isOpen);
 
   useEffect(() => {
     const dialog = dialogRef.current;

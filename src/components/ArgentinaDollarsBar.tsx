@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Bell, BellRing, Check, Sparkles, X } from 'lucide-react';
+import { Bell, BellRing, Check, Sparkles } from 'lucide-react';
 import type { RateAlertsConfig } from '../lib/alerts';
 import type { ArgentinaDollarQuote } from '../lib/dolarApi';
 import { formatArs, formatBrl, parseFlexibleDecimal } from '../lib/formatters';
+import { BottomSheet } from './BottomSheet';
 
 interface ArgentinaDollarsBarProps {
   quotes: ArgentinaDollarQuote[];
@@ -155,92 +156,67 @@ export const ArgentinaDollarsBar: React.FC<ArgentinaDollarsBarProps> = ({
         </div>
       )}
 
-      {/* Modal de Meta de Câmbio */}
-      {isAlertOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsAlertOpen(false)}
+      {/* BottomSheet com scroll lock: Meta de Câmbio */}
+      <BottomSheet
+        isOpen={isAlertOpen}
+        onClose={() => setIsAlertOpen(false)}
+        title="Meta de Câmbio (Alerta)"
+        subtitle="Avise automaticamente quando a cotação cair abaixo do valor desejado"
+      >
+        <label
+          className="block text-xs font-bold text-[var(--text-secondary)]"
+          htmlFor="alert-pix-ars"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Configurar metas de cotação"
-            onClick={(e) => e.stopPropagation()}
-            className="bank-surface w-full max-w-lg rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+          Avisar se melhor Pix ficar abaixo de ($ ARS por R$ 1)
+        </label>
+        <input
+          id="alert-pix-ars"
+          type="text"
+          inputMode="decimal"
+          value={pixTargetInput}
+          onChange={(e) => setPixTargetInput(e.target.value)}
+          placeholder={`Atual: ${formatArs(bestPixArs)}`}
+          className="bank-input mt-1 w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none"
+        />
+
+        <label
+          className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
+          htmlFor="alert-usd-brl"
+        >
+          Avisar se Dólar comercial (USD/BRL) ficar abaixo de (R$)
+        </label>
+        <input
+          id="alert-usd-brl"
+          type="text"
+          inputMode="decimal"
+          value={usdTargetInput}
+          onChange={(e) => setUsdTargetInput(e.target.value)}
+          placeholder={`Atual: ${formatBrl(spotUsdBrl)}`}
+          className="bank-input mt-1 w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none"
+        />
+
+        <div className="mt-4 flex gap-2">
+          {hasActiveAlert && (
+            <button
+              type="button"
+              onClick={() => {
+                onSaveAlerts({ targetPixArs: null, targetUsdBrl: null });
+                setIsAlertOpen(false);
+              }}
+              className="min-h-[46px] rounded-2xl bg-[var(--bg-subtle)] px-4 text-xs font-extrabold text-rose-500"
+            >
+              Desativar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleSave}
+            className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#5664F5] text-sm font-extrabold text-white"
           >
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black">Meta de Câmbio (Alerta)</h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Avise automaticamente quando a cotação cair abaixo do valor desejado
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAlertOpen(false)}
-                aria-label="Fechar"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <label
-              className="block text-xs font-bold text-[var(--text-secondary)]"
-              htmlFor="alert-pix-ars"
-            >
-              Avisar se melhor Pix ficar abaixo de ($ ARS por R$ 1)
-            </label>
-            <input
-              id="alert-pix-ars"
-              type="text"
-              inputMode="decimal"
-              value={pixTargetInput}
-              onChange={(e) => setPixTargetInput(e.target.value)}
-              placeholder={`Atual: ${formatArs(bestPixArs)}`}
-              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-sm font-bold outline-none"
-            />
-
-            <label
-              className="mt-3 block text-xs font-bold text-[var(--text-secondary)]"
-              htmlFor="alert-usd-brl"
-            >
-              Avisar se Dólar comercial (USD/BRL) ficar abaixo de (R$)
-            </label>
-            <input
-              id="alert-usd-brl"
-              type="text"
-              inputMode="decimal"
-              value={usdTargetInput}
-              onChange={(e) => setUsdTargetInput(e.target.value)}
-              placeholder={`Atual: ${formatBrl(spotUsdBrl)}`}
-              className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-sm font-bold outline-none"
-            />
-
-            <div className="mt-4 flex gap-2">
-              {hasActiveAlert && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSaveAlerts({ targetPixArs: null, targetUsdBrl: null });
-                    setIsAlertOpen(false);
-                  }}
-                  className="min-h-[46px] rounded-2xl bg-[var(--bg-subtle)] px-4 text-xs font-extrabold text-rose-500"
-                >
-                  Desativar
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleSave}
-                className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#5664F5] text-sm font-extrabold text-white"
-              >
-                <Check className="h-4 w-4" /> Salvar metas
-              </button>
-            </div>
-          </div>
+            <Check className="h-4 w-4" /> Salvar metas
+          </button>
         </div>
-      )}
+      </BottomSheet>
     </section>
   );
 };

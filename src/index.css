@@ -578,6 +578,17 @@ dialog.app-alert-modal::backdrop {
   }
 }
 
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0.65;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Supressor global do Netlify Drawer & "Powered by Netlify" Badge */
 #nl-badge-frame,
 #nl-hud-frame,

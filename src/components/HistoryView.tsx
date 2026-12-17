@@ -6,8 +6,8 @@ import {
   SlidersHorizontal,
   TrendingDown,
   TrendingUp,
-  X,
 } from 'lucide-react';
+import { filterRealPixProviders } from '../lib/apiService';
 import { formatArs, formatPct, formatUsd } from '../lib/formatters';
 import {
   fetchHistoryForProviders,
@@ -16,6 +16,7 @@ import {
   type ProviderHistory,
 } from '../lib/history';
 import type { PixProviderNormalized } from '../types/finance';
+import { BottomSheet } from './BottomSheet';
 import { ProviderAvatar } from './ProviderAvatar';
 
 const LINE_COLORS = [
@@ -84,7 +85,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
 
   const availableProviders = useMemo(() => {
     const seen = new Set<string>();
-    return pixProviders.filter((p) => {
+    return filterRealPixProviders(pixProviders).filter((p) => {
       if (seen.has(p.slug)) return false;
       seen.add(p.slug);
       return true;
@@ -601,78 +602,54 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
         </ul>
       </div>
 
-      {/* Bottom sheet para selecionar provedores */}
-      {isPickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsPickerOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Selecionar provedores para o gráfico"
-            onClick={(e) => e.stopPropagation()}
-            className="bank-surface max-h-[80dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black">Provedores no gráfico</h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Selecione até {MAX_SELECTED_PROVIDERS} carteiras ({selectedSlugs.length}/{MAX_SELECTED_PROVIDERS})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsPickerOpen(false)}
-                aria-label="Fechar"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <ul className="space-y-1">
-              {availableProviders.map((p) => {
-                const isSelected = selectedSlugs.includes(p.slug);
-                const disabled = !isSelected && selectedSlugs.length >= MAX_SELECTED_PROVIDERS;
-                const lineColor = isSelected ? colorBySlug.get(p.slug) : undefined;
-                return (
-                  <li key={p.slug}>
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => toggleProvider(p.slug)}
-                      className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition disabled:opacity-45 ${
-                        isSelected ? 'bg-[#5664F5]/12' : 'hover:bg-[var(--bg-subtle)]'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: lineColor || 'transparent' }}
-                        className={`h-3 w-3 shrink-0 rounded-full ${
-                          lineColor ? '' : 'border border-[var(--border-subtle)]'
-                        }`}
-                      />
-                      <ProviderAvatar src={p.logo} name={p.prettyName} sizeClass="h-7 w-7" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-bold">
-                        {p.prettyName}
-                      </span>
-                      <span
-                        className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
-                          isSelected
-                            ? 'border-[#5664F5] bg-[#5664F5] text-white'
-                            : 'border-[var(--border-subtle)]'
-                        }`}
-                      >
-                        {isSelected && <Check className="h-3.5 w-3.5" />}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
-      )}
+      {/* Bottom sheet com scroll lock para selecionar provedores */}
+      <BottomSheet
+        isOpen={isPickerOpen}
+        onClose={() => setIsPickerOpen(false)}
+        title="Provedores no gráfico"
+        subtitle={`Selecione até ${MAX_SELECTED_PROVIDERS} carteiras Pix (${selectedSlugs.length}/${MAX_SELECTED_PROVIDERS})`}
+      >
+        <ul className="space-y-1">
+          {availableProviders.map((p) => {
+            const isSelected = selectedSlugs.includes(p.slug);
+            const disabled = !isSelected && selectedSlugs.length >= MAX_SELECTED_PROVIDERS;
+            const lineColor = isSelected ? colorBySlug.get(p.slug) : undefined;
+            return (
+              <li key={p.slug}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => toggleProvider(p.slug)}
+                  className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition disabled:opacity-45 ${
+                    isSelected ? 'bg-[#5664F5]/12' : 'hover:bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{ backgroundColor: lineColor || 'transparent' }}
+                    className={`h-3 w-3 shrink-0 rounded-full ${
+                      lineColor ? '' : 'border border-[var(--border-subtle)]'
+                    }`}
+                  />
+                  <ProviderAvatar src={p.logo} name={p.prettyName} sizeClass="h-7 w-7" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold">
+                    {p.prettyName}
+                  </span>
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
+                      isSelected
+                        ? 'border-[#5664F5] bg-[#5664F5] text-white'
+                        : 'border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    {isSelected && <Check className="h-3.5 w-3.5" />}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </BottomSheet>
     </section>
   );
 };
