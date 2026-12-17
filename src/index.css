@@ -589,6 +589,17 @@ dialog.app-alert-modal::backdrop {
   }
 }
 
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
 /* Supressor global do Netlify Drawer & "Powered by Netlify" Badge */
 #nl-badge-frame,
 #nl-hud-frame,

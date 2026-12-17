@@ -11,6 +11,7 @@ import { QuickCalculator } from './components/QuickCalculator';
 import { RankingTabs } from './components/RankingTabs';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SmartConverterHero } from './components/SmartConverterHero';
+import { ToastBanner, type ToastPayload, type ToastTone } from './components/ToastBanner';
 import { TripView } from './components/TripView';
 import { WhereToBuyUsdSection } from './components/WhereToBuyUsdSection';
 import {
@@ -254,7 +255,7 @@ export const App: React.FC = () => {
       ? parseFlexibleDecimal(userState.purchaseBrlInput)
       : null
   );
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastPayload | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState<boolean>(false);
@@ -288,15 +289,15 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
+  const showToast = useCallback((message: string, tone: ToastTone = 'info') => {
+    setToast({ message, tone });
   }, []);
 
   useEffect(() => {
-    if (!toastMessage) return;
-    const t = window.setTimeout(() => setToastMessage(null), 3400);
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(t);
-  }, [toastMessage]);
+  }, [toast]);
 
   const handleToggleHeaderTheme = () => {
     const nextPref = computeNextToggledPreference(themePref, systemTheme);
@@ -334,7 +335,7 @@ export const App: React.FC = () => {
     const handleAppInstalled = () => {
       setDeferredInstallPrompt(null);
       setIsStandalone(true);
-      showToast('🎉 Aplicativo instalado na tela inicial!');
+      showToast('Aplicativo instalado na tela inicial', 'success');
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
@@ -398,11 +399,11 @@ export const App: React.FC = () => {
         });
 
         if (!silent) {
-          showToast('⚡ Cotações atualizadas em tempo real!');
+          showToast('Cotações atualizadas em tempo real', 'refresh');
         }
       } catch {
         if (!silent) {
-          showToast('📡 Sem conexão — usando último cache salvo no celular.');
+          showToast('Sem conexão — usando último cache salvo no celular', 'offline');
         }
       } finally {
         isRefreshingRef.current = false;
@@ -771,7 +772,7 @@ export const App: React.FC = () => {
         davidGuardEnabled: prev.config.davidGuardEnabled,
       },
     }));
-    showToast('⚡ Padrões de fábrica restaurados com sucesso!');
+    showToast('Padrões de fábrica restaurados com sucesso', 'success');
   };
 
   const handleSecretTripleTap = () => {
@@ -779,8 +780,9 @@ export const App: React.FC = () => {
       const nextEnabled = !prev.config.davidGuardEnabled;
       showToast(
         nextEnabled
-          ? '👀 Modo "De olho no David" ATIVADO! Se controla hein!'
-          : '🙈 Modo livre — parei de vigiar o cartão do David (por sua conta e risco!).'
+          ? 'Modo "De olho no David" ativado — controle os gastos!'
+          : 'Modo livre — alerta de gastos altos desativado',
+        nextEnabled ? 'alert' : 'info'
       );
       return {
         ...prev,
@@ -971,7 +973,7 @@ export const App: React.FC = () => {
         saveTripsStore(next);
         return next;
       });
-      showToast(`✈️ Viagem "${name}" criada!`);
+      showToast(`Viagem "${name}" criada`, 'trip');
     },
     [showToast, userState.config.defaultBankSlug]
   );
@@ -980,7 +982,7 @@ export const App: React.FC = () => {
     (restored: TripsStore) => {
       saveTripsStore(restored);
       setTripsStore(restored);
-      showToast('📦 Backup restaurado com sucesso!');
+      showToast('Backup restaurado com sucesso', 'success');
     },
     [showToast]
   );
@@ -1001,9 +1003,9 @@ export const App: React.FC = () => {
       setRateAlerts(next);
       saveRateAlerts(next);
       if (next.targetPixArs || next.targetUsdBrl) {
-        showToast('🔔 Meta de câmbio ativada!');
+        showToast('Meta de câmbio ativada', 'alert');
       } else {
-        showToast('Metas de câmbio desativadas.');
+        showToast('Metas de câmbio desativadas', 'info');
       }
     },
     [showToast]
@@ -1034,8 +1036,9 @@ export const App: React.FC = () => {
       }));
       showToast(
         expense.accountType === 'brl'
-          ? '🇧🇷 Gasto salvo na Conta em Reais!'
-          : '🇦🇷 Gasto salvo na Conta em Pesos!'
+          ? 'Gasto salvo na Conta em Reais'
+          : 'Gasto salvo na Conta em Pesos',
+        'success'
       );
     },
     [showToast, updateActiveTrip]
@@ -1098,7 +1101,10 @@ export const App: React.FC = () => {
           spendingAlerts.brlLimitBrl ||
           spendingAlerts.brlLimitUsd
       );
-      showToast(hasAny ? '🔔 Alerta de limite de gastos salvo!' : 'Alertas de gastos desativados.');
+      showToast(
+        hasAny ? 'Alerta de limite de gastos salvo' : 'Alertas de gastos desativados',
+        hasAny ? 'alert' : 'info'
+      );
     },
     [showToast, updateActiveTrip]
   );
@@ -1144,9 +1150,10 @@ export const App: React.FC = () => {
               ? `R$ ${formatBrl(al.limitValue)}`
               : `US$ ${formatUsd(al.limitValue)}`;
         showToast(
-          `🚨 Limite de gastos (${al.currency}) atingido: ${curStr} / ${limStr}${
-            al.causedByFxRise ? ' (alta da cotação!)' : ''
-          }`
+          `Limite de gastos (${al.currency}) atingido: ${curStr} / ${limStr}${
+            al.causedByFxRise ? ' (alta da cotação)' : ''
+          }`,
+          'danger'
         );
         break;
       }
@@ -1186,15 +1193,7 @@ export const App: React.FC = () => {
         onSecretLogoTripleTap={handleSecretTripleTap}
       />
 
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="bank-surface fixed bottom-20 left-1/2 z-50 w-[92%] max-w-md -translate-x-1/2 rounded-2xl px-4 py-3 text-xs font-bold text-[var(--text-primary)] backdrop-blur-xl shadow-lg"
-        >
-          {toastMessage}
-        </div>
-      )}
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
       <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 py-4 pb-28">
         {activeTab === 'quick' && (
@@ -1563,12 +1562,13 @@ export const App: React.FC = () => {
           });
           showToast(
             isReverseMode
-              ? '👏 Aí sim, David! Voltou pros $ 30.000 ARS — orgulho de você!'
+              ? 'Valor reduzido para $ 30.000 ARS'
               : inputCurrency === 'USD'
-                ? '👏 Aí sim, David! Voltou pros US$ 20 — orgulho de você!'
+                ? 'Valor reduzido para US$ 20'
                 : inputCurrency === 'EUR'
-                  ? '👏 Aí sim, David! Voltou pros € 20 — orgulho de você!'
-                  : '👏 Aí sim, David! Voltou pros R$ 100 — orgulho de você!'
+                  ? 'Valor reduzido para € 20'
+                  : 'Valor reduzido para R$ 100',
+            'success'
           );
         }}
         onNextVariant={() => setDavidModalVariant((v) => v + 1)}
