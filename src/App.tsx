@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom';
 import { ArrowLeftRight, DollarSign, Plus } from 'lucide-react';
 import { APP_TABS, BottomNav, type AppTab } from './components/BottomNav';
+import { ArgentinaDollarsBar } from './components/ArgentinaDollarsBar';
 import { DavidWarningModal } from './components/DavidWarningModal';
 import { HistoryView } from './components/HistoryView';
 import { InstallAppDialog } from './components/InstallAppDialog';
@@ -37,6 +38,12 @@ import {
   type ResolvedTheme,
   type ThemePreference,
 } from './lib/theme';
+import { loadRateAlerts, saveRateAlerts, type RateAlertsConfig } from './lib/alerts';
+import {
+  fetchArgentinaDollars,
+  loadCachedDolarApi,
+  type ArgentinaDollarQuote,
+} from './lib/dolarApi';
 import { loadMyApps, saveMyApps, type MyAppsState } from './lib/myApps';
 import {
   createDefaultTripBook,
@@ -219,6 +226,8 @@ export const App: React.FC = () => {
   });
   const [myApps, setMyApps] = useState<MyAppsState>(loadMyApps);
   const [tripsStore, setTripsStore] = useState<TripsStore>(loadTripsStore);
+  const [dolarApiQuotes, setDolarApiQuotes] = useState<ArgentinaDollarQuote[]>(loadCachedDolarApi);
+  const [rateAlerts, setRateAlerts] = useState<RateAlertsConfig>(loadRateAlerts);
   const activeTrip = useMemo(
     () =>
       tripsStore.trips.find((t) => t.id === tripsStore.activeTripId) ||
@@ -340,8 +349,14 @@ export const App: React.FC = () => {
       isRefreshingRef.current = true;
       setIsRefreshing(true);
       try {
-        const fresh = await fetchLiveMarketBundle();
+        const [fresh, arDollars] = await Promise.all([
+          fetchLiveMarketBundle(),
+          fetchArgentinaDollars(),
+        ]);
         setMarket(fresh);
+        if (arDollars.length > 0) {
+          setDolarApiQuotes(arDollars);
+        }
 
         setUserState((prev) => {
           let nextArqInput = prev.arqRateInput;
@@ -927,12 +942,13 @@ export const App: React.FC = () => {
   }, []);
 
   const handleCreateTrip = useCallback(
-    (name: string) => {
+    (name: string, days: number | null = null) => {
       const created = createDefaultTripBook(
         name,
         userState.config.defaultBankSlug || 'uala',
         'nomad'
       );
+      created.days = days;
       setTripsStore((prev) => {
         const next: TripsStore = {
           activeTripId: created.id,
@@ -944,6 +960,39 @@ export const App: React.FC = () => {
       showToast(`✈️ Viagem "${name}" criada!`);
     },
     [showToast, userState.config.defaultBankSlug]
+  );
+
+  const handleRestoreBackup = useCallback(
+    (restored: TripsStore) => {
+      saveTripsStore(restored);
+      setTripsStore(restored);
+      showToast('📦 Backup restaurado com sucesso!');
+    },
+    [showToast]
+  );
+
+  const handleUpdateTripMeta = useCallback(
+    (patch: { days?: number | null; participants?: [string, string] }) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        ...(patch.days !== undefined ? { days: patch.days } : {}),
+        ...(patch.participants !== undefined ? { participants: patch.participants } : {}),
+      }));
+    },
+    [updateActiveTrip]
+  );
+
+  const handleSaveRateAlerts = useCallback(
+    (next: RateAlertsConfig) => {
+      setRateAlerts(next);
+      saveRateAlerts(next);
+      if (next.targetPixArs || next.targetUsdBrl) {
+        showToast('🔔 Meta de câmbio ativada!');
+      } else {
+        showToast('Metas de câmbio desativadas.');
+      }
+    },
+    [showToast]
   );
 
   const handleDeleteTrip = useCallback((tripId: string) => {
@@ -1026,6 +1075,14 @@ export const App: React.FC = () => {
     [updateActiveTrip]
   );
 
+  const activeTabLabel =
+    APP_TABS.find((t) => t.id === activeTab)?.label || 'Calculadora';
+  const liveEurToUsd =
+    market.spotEurUsd?.bid && market.spotEurUsd.bid > 0.5
+      ? market.spotEurUsd.bid
+      : EMPIRICAL_EUR_TO_USD_CARD_RATE;
+  const bestPixArs = market.pixProviders[0]?.effectiveArsPerBrl ?? activePixRate;
+
   return (
     <div className="min-h-dvh flex flex-col">
       <LiveHeader
@@ -1037,6 +1094,7 @@ export const App: React.FC = () => {
         isStandalone={isStandalone}
         davidGuardEnabled={userState.config.davidGuardEnabled}
         resolvedTheme={resolvedTheme}
+        activeTabLabel={activeTabLabel}
         spotUsdBrl={market.spotUsdBrl}
         spotUsdArs={market.spotUsdArs}
         onToggleTheme={handleToggleHeaderTheme}
@@ -1050,7 +1108,7 @@ export const App: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="bank-surface fixed top-20 left-1/2 z-50 w-[92%] max-w-md -translate-x-1/2 rounded-2xl px-4 py-3 text-xs font-bold text-[var(--text-primary)] backdrop-blur-xl"
+          className="bank-surface fixed bottom-20 left-1/2 z-50 w-[92%] max-w-md -translate-x-1/2 rounded-2xl px-4 py-3 text-xs font-bold text-[var(--text-primary)] backdrop-blur-xl shadow-lg"
         >
           {toastMessage}
         </div>
@@ -1111,6 +1169,15 @@ export const App: React.FC = () => {
                 <span className="truncate">Comprar Dólar</span>
               </button>
             </div>
+
+            <ArgentinaDollarsBar
+              quotes={dolarApiQuotes}
+              activeOficialRate={activeOficialRate}
+              alerts={rateAlerts}
+              bestPixArs={bestPixArs}
+              spotUsdBrl={market.spotUsdBrl.bid}
+              onSaveAlerts={handleSaveRateAlerts}
+            />
 
             {quotesSubView === 'ranking' ? (
               <RankingTabs
@@ -1193,6 +1260,7 @@ export const App: React.FC = () => {
               activePixRate={activePixRate}
               activePixName={activePixName}
               cardSpreadPct={userState.config.cardSpread * 100}
+              liveEurToUsd={liveEurToUsd}
               quotes={dualQuotes}
               simulation={simulation}
               reverseSimulation={reverseSimulation}
@@ -1333,11 +1401,14 @@ export const App: React.FC = () => {
             spotUsdBrl={market.spotUsdBrl.bid}
             spotUsdArs={market.spotUsdArs.bid}
             usdBrlBandeira={dualQuotes.usdBrlBandeira}
+            liveEurToUsd={liveEurToUsd}
             onSelectTrip={handleSelectTrip}
             onCreateTrip={handleCreateTrip}
             onDeleteTrip={handleDeleteTrip}
+            onRestoreBackup={handleRestoreBackup}
             onUpdateTripBank={handleUpdateTripBank}
             onUpdateTripBrlProfile={handleUpdateTripBrlProfile}
+            onUpdateTripMeta={handleUpdateTripMeta}
             onAddExpense={handleSaveExpense}
             onDeleteExpense={handleDeleteExpense}
             onClearAccountExpenses={handleClearAccountExpenses}

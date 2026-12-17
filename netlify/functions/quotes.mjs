@@ -59,7 +59,7 @@ async function fetchTradingViewFxIdc() {
       'User-Agent': 'Mozilla/5.0',
     },
     body: JSON.stringify({
-      symbols: { tickers: ['FX_IDC:USDBRL', 'FX_IDC:USDARS'] },
+      symbols: { tickers: ['FX_IDC:USDBRL', 'FX_IDC:USDARS', 'FX_IDC:EURUSD'] },
       columns: ['close', 'change', 'bid', 'ask'],
     }),
     signal: AbortSignal.timeout(5000),
@@ -75,6 +75,7 @@ async function fetchTradingViewFxIdc() {
 
   let USDBRL = null;
   let USDARS = null;
+  let EURUSD = null;
 
   for (const row of rows) {
     const [close, change, bid, ask] = Array.isArray(row?.d) ? row.d : [];
@@ -105,10 +106,12 @@ async function fetchTradingViewFxIdc() {
       USDBRL = quote;
     } else if (row.s === 'FX_IDC:USDARS' && mid > 100) {
       USDARS = quote;
+    } else if (row.s === 'FX_IDC:EURUSD' && mid > 0.5 && mid < 2.5) {
+      EURUSD = quote;
     }
   }
 
-  return { USDBRL, USDARS };
+  return { USDBRL, USDARS, EURUSD };
 }
 
 /**
@@ -211,12 +214,14 @@ async function fetchWisePair(targetCurrency) {
 async function handleSpotUsdBrlArs() {
   let USDBRL = null;
   let USDARS = null;
+  let EURUSD = null;
 
   // Nível 1: TradingView FX_IDC (ICE Data Services — mesma fonte do Google Finance)
   try {
     const tv = await fetchTradingViewFxIdc();
     USDBRL = tv.USDBRL;
     USDARS = tv.USDARS;
+    EURUSD = tv.EURUSD;
   } catch {
     // Segue para Nível 2
   }
@@ -308,6 +313,7 @@ async function handleSpotUsdBrlArs() {
         provider,
         ...(USDBRL ? { USDBRL } : {}),
         ...(USDARS ? { USDARS } : {}),
+        ...(EURUSD ? { EURUSD } : {}),
       }),
     };
   }

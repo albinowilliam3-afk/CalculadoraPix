@@ -63,6 +63,7 @@ export interface LiveMarketBundle {
   oficialBanks: UsdProviderQuote[];
   spotUsdBrl: SpotUsdBrlQuote;
   spotUsdArs: SpotUsdArsQuote;
+  spotEurUsd?: SpotUsdBrlQuote | null;
   fetchedAt: string;
   pixSource: 'comparapix-direct' | 'comparapix-proxy' | 'comparapix-cors' | 'criptoya' | 'cache';
   usdSource: 'comparadolar' | 'comparadolar-proxy' | 'cache';

@@ -162,11 +162,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           className="mt-5 space-y-4"
         >
           {/* 0. Seletor de Tema: Branco / Negro / Sistema (`dark-mode-toggle`) */}
-          <fieldset className="bank-subtle rounded-2xl p-3.5">
-            <legend className="px-1 text-xs font-bold text-[var(--text-primary)]">
+          <div
+            role="group"
+            aria-labelledby="theme-selector-label"
+            className="bank-subtle rounded-2xl p-3.5"
+          >
+            <span
+              id="theme-selector-label"
+              className="block text-xs font-bold text-[var(--text-primary)]"
+            >
               Tema da Interface
-            </legend>
-            <div className="mt-2 grid grid-cols-3 gap-2">
+            </span>
+            <div className="mt-2.5 grid grid-cols-3 gap-2">
               {(
                 [
                   { id: 'light', label: 'Branco', icon: Sun },
@@ -198,7 +205,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 );
               })}
             </div>
-          </fieldset>
+          </div>
 
           {/* 1. Instituições Padrão (Cartão & Pix) */}
           <div className="bank-subtle rounded-2xl p-3.5 space-y-3">
@@ -232,7 +239,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               >
                 {oficialBanks.map((b) => (
                   <option key={b.slug} value={b.slug}>
-                    {b.prettyName} (Dólar Oficial: ${formatArs(b.ask || 0, 0)})
+                    {b.prettyName} (Dólar Oficial: $ {formatArs(b.ask || 0, 0)})
                   </option>
                 ))}
               </select>
@@ -259,7 +266,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               >
                 {pixProviders.map((p) => (
                   <option key={p.slug} value={p.slug}>
-                    {p.prettyName} (${formatArs(p.effectiveArsPerBrl || 0)} / R$ 1)
+                    {p.prettyName} ($ {formatArs(p.effectiveArsPerBrl || 0)} / R$ 1)
                   </option>
                 ))}
               </select>

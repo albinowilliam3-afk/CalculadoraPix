@@ -559,11 +559,6 @@ const PixRow: React.FC<PixRowProps> = ({
             <span className="truncate text-sm font-bold text-[var(--text-primary)]">
               {provider.prettyName}
             </span>
-            {isArq && (
-              <span className="rounded-md bg-[#5664F5]/15 px-1.5 py-0.5 text-[9px] font-extrabold text-[var(--brand-primary)]">
-                ARQ
-              </span>
-            )}
             {beatsCard && (
               <span
                 style={{

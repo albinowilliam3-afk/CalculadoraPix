@@ -56,6 +56,7 @@ interface SmartConverterHeroProps {
   activePixRate: number;
   activePixName: string;
   cardSpreadPct: number;
+  liveEurToUsd?: number;
   quotes: DualCardQuoteResult;
   simulation: PurchaseSimulationResult;
   reverseSimulation: ReverseArsSimulationResult;
@@ -136,6 +137,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   activePixRate,
   activePixName,
   cardSpreadPct,
+  liveEurToUsd,
   quotes,
   simulation,
   reverseSimulation,
@@ -204,10 +206,12 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
   const eurNumeric = parseFlexibleDecimal(eurAmountInput);
 
   // Quantidade de dólares na fatura (em BRL usa simulação exata; em USD usa o valor digitado; em EUR converte pela taxa calibrada da bandeira)
+  const effectiveEurToUsd =
+    liveEurToUsd && liveEurToUsd > 0.5 ? liveEurToUsd : EMPIRICAL_EUR_TO_USD_CARD_RATE;
   const effectiveDolaresFatura = isUsdInput
     ? roundUp2Decimals(usdNumeric)
     : isEurInput
-      ? roundUp2Decimals(eurNumeric * EMPIRICAL_EUR_TO_USD_CARD_RATE)
+      ? roundUp2Decimals(eurNumeric * effectiveEurToUsd)
       : simulation.dolaresFatura;
 
   // Valor equivalente em BRL para calcular o custo nas carteiras Pix
@@ -1003,9 +1007,9 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
             <span className="tabular-nums truncate text-left mr-1">
               {isCardMode
                 ? isEurInput
-                  ? `Conversão Euro: € 1 = US$ 1,1345 (taxa bandeira) • Detalhes`
-                  : `Cotação efetiva: $ ${formatArs(quotes.metodoBCotacaoContinua)} por R$ 1 • Como pagar sem imposto?`
-                : `US$ 1 Comercial = R$ ${formatBrl(quotes.usdBrlComercialSpot)} • Ver detalhes`}
+                  ? `Euro ao vivo: € 1 = US$ ${formatBrl(effectiveEurToUsd)} • Detalhes`
+                  : `Efetiva: $ ${formatArs(quotes.metodoBCotacaoContinua)}/R$ • Sem imposto?`
+                : `US$ 1 Comercial = R$ ${formatBrl(quotes.usdBrlComercialSpot)} • Detalhes`}
             </span>
             <ChevronDown
               className={`h-4 w-4 shrink-0 transition-transform ${
@@ -1025,7 +1029,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                     <div className="rounded-xl bg-white/10 px-2.5 py-1.5 mb-2">
                       <div className="text-[10px] text-white/75 font-semibold">Conversão Euro na Fatura</div>
                       <div className="font-extrabold tabular-nums">
-                        € {eurAmountInput || '31,45'} ➔ US$ {formatUsd(effectiveDolaresFatura)} (calibração real € 31,45 = US$ 35,68)
+                        € {eurAmountInput || '31,45'} ➔ US$ {formatUsd(effectiveDolaresFatura)} (€ 1 = US$ {effectiveEurToUsd.toFixed(4).replace('.', ',')})
                       </div>
                     </div>
                   )}
@@ -1072,8 +1076,8 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
             <div>
               <h3 className="text-xs font-extrabold text-[var(--text-primary)]">
                 {isCardMode
-                  ? 'Top 5 melhores cotações • Dólar do Cartão'
-                  : 'Top 5 melhores cotações • Transferência Pix'}
+                  ? `Top ${top5CardBanks.length} melhores cotações • Dólar do Cartão`
+                  : `Top ${top5PixWallets.length} melhores cotações • Transferência Pix`}
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
                 {isArsInput

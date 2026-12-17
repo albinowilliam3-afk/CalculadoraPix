@@ -8,6 +8,7 @@ import {
   Delete,
   Filter,
   Plus,
+  Share2,
   Users,
   X,
 } from 'lucide-react';
@@ -388,6 +389,25 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
     };
   })();
 
+  const handleShareWhatsApp = () => {
+    if (!selected || !selectedResult || inputNumeric <= 0) return;
+    const totalLine = isReverse
+      ? `$ ${formatArs(selectedResult.ars, 0)} ARS = R$ ${formatBrl(selectedResult.brl)}`
+      : `R$ ${formatBrl(selectedResult.brl)} = $ ${formatArs(selectedResult.ars)} ARS`;
+    const lines = [`💱 *PesoPix* (${selected.label})`, totalLine];
+    if (splitPeople > 1 && perPersonDisplay) {
+      lines.push(`👥 *Dividido por ${splitPeople}:* ${perPersonDisplay.input} (${perPersonDisplay.output}) cada`);
+    }
+    const text = lines.join('\n');
+    if (navigator.share) {
+      navigator.share({ text }).catch(() => {
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+      });
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'back'];
 
   return (
@@ -611,16 +631,32 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
           </button>
         </div>
 
-        {selected?.kind === 'pix' && selected.url && (
-          <a
-            href={selected.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-[var(--brand-primary)]"
-          >
-            Abrir {selected.label} para pagar <ArrowUpRight className="h-3.5 w-3.5" />
-          </a>
-        )}
+        {(selected?.kind === 'pix' && selected.url) || inputNumeric > 0 ? (
+          <div className="mt-2 flex items-center justify-between gap-2">
+            {selected?.kind === 'pix' && selected.url ? (
+              <a
+                href={selected.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--brand-primary)]"
+              >
+                Abrir {selected.label} <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <span />
+            )}
+            {inputNumeric > 0 && (
+              <button
+                type="button"
+                onClick={handleShareWhatsApp}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                {splitPeople > 1 ? 'Enviar divisão' : 'Compartilhar'}
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {/* Teclado numérico */}
@@ -686,18 +722,24 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
 
             {/* Barra de filtro Meus Apps */}
             <div className="mb-3 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={onToggleMyAppsEnabled}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                  myApps.enabled
-                    ? 'bg-[#5664F5] text-white'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                }`}
-              >
-                <Filter className="h-3.5 w-3.5" />
-                Só meus apps ({myApps.slugs.length})
-              </button>
+              {!isEditMyApps ? (
+                <button
+                  type="button"
+                  onClick={onToggleMyAppsEnabled}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                    myApps.enabled
+                      ? 'bg-[#5664F5] text-white'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                  Só meus apps ({myApps.slugs.length})
+                </button>
+              ) : (
+                <span className="text-xs font-bold text-[var(--text-muted)]">
+                  {myApps.slugs.length} selecionados
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setIsEditMyApps((v) => !v)}
@@ -842,7 +884,11 @@ export const QuickCalculator: React.FC<QuickCalculatorProps> = ({
                 }`}
               >
                 <span className="block text-xs font-black">🇦🇷 Pagar em Pesos</span>
-                <span className="block text-[10px] opacity-80">Atualiza pelo dólar do banco</span>
+                <span className="block text-[10px] opacity-80">
+                  {selected?.kind === 'pix'
+                    ? `Pix via ${selected.label} (valor fixo)`
+                    : 'Atualiza pelo dólar do banco'}
+                </span>
               </button>
               <button
                 type="button"

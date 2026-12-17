@@ -218,23 +218,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
     const best = sortedSeries[0];
     const diffPct = best.avg > 0 ? ((best.current - best.avg) / best.avg) * 100 : 0;
     const name = providerMap.get(best.slug)?.prettyName || best.slug;
+    const unitLabel = symbol === 'BRLARS' ? 'em Pesos' : 'em Dólar';
     if (diffPct <= -0.4) {
       return {
         tone: 'good' as const,
-        text: `${name} está ${formatPct(Math.abs(diffPct), 1)} mais barato que a média dos últimos ${range}. Bom momento para pagar!`,
+        text: `${name} custa ${formatPct(Math.abs(diffPct), 1)} menos ${unitLabel} por R$ 1 que a média de ${range}. Bom momento para pagar!`,
       };
     }
     if (diffPct >= 0.4) {
       return {
         tone: 'warn' as const,
-        text: `${name} está ${formatPct(diffPct, 1)} acima da média dos últimos ${range}. Se não for urgente, vale acompanhar.`,
+        text: `${name} custa ${formatPct(diffPct, 1)} mais ${unitLabel} por R$ 1 que a média de ${range}. Se não for urgente, vale acompanhar.`,
       };
     }
     return {
       tone: 'neutral' as const,
-      text: `${name} está estável e alinhado com a média dos últimos ${range}.`,
+      text: `${name} está estável ${unitLabel} e alinhado com a média de ${range}.`,
     };
-  }, [providerMap, range, sortedSeries]);
+  }, [providerMap, range, sortedSeries, symbol]);
 
   const W = 340;
   const H = 195;
@@ -448,7 +449,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
                     fill="currentColor"
                     className="text-[var(--text-muted)]"
                   >
-                    {symbol === 'BRLARS' ? `$ ${Math.round(val)}` : val.toFixed(3)}
+                    {symbol === 'BRLARS'
+                      ? `$ ${Math.round(val)}`
+                      : val.toFixed(3).replace('.', ',')}
                   </text>
                 </g>
               );
@@ -527,18 +530,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
       {/* Lista de provedores no gráfico */}
       <div className="bank-surface rounded-[28px] p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-extrabold text-[var(--text-primary)]">
               {hoverTime !== null ? formatTooltipDate(hoverTime) : `Variação em ${range}`}
             </p>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Ordenado do mais barato para o mais caro
+            <p className="truncate text-[11px] text-[var(--text-muted)]">
+              Menor custo por R$ 1 primeiro
             </p>
           </div>
           <button
             type="button"
             onClick={() => setIsPickerOpen(true)}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-extrabold text-[var(--text-primary)] active:scale-95"
+            className="inline-flex min-h-[36px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-extrabold text-[var(--text-primary)] active:scale-95"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             Provedores {selectedSlugs.length}/{availableProviders.length}
@@ -631,6 +634,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
               {availableProviders.map((p) => {
                 const isSelected = selectedSlugs.includes(p.slug);
                 const disabled = !isSelected && selectedSlugs.length >= MAX_SELECTED_PROVIDERS;
+                const lineColor = isSelected ? colorBySlug.get(p.slug) : undefined;
                 return (
                   <li key={p.slug}>
                     <button
@@ -641,6 +645,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
                         isSelected ? 'bg-[#5664F5]/12' : 'hover:bg-[var(--bg-subtle)]'
                       }`}
                     >
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: lineColor || 'transparent' }}
+                        className={`h-3 w-3 shrink-0 rounded-full ${
+                          lineColor ? '' : 'border border-[var(--border-subtle)]'
+                        }`}
+                      />
                       <ProviderAvatar src={p.logo} name={p.prettyName} sizeClass="h-7 w-7" />
                       <span className="min-w-0 flex-1 truncate text-sm font-bold">
                         {p.prettyName}

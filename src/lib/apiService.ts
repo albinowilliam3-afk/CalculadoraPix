@@ -554,9 +554,11 @@ async function fetchUsdProviders(): Promise<{
 async function fetchSpotRates(): Promise<{
   spotUsdBrl: SpotUsdBrlQuote | null;
   spotUsdArs: SpotUsdArsQuote | null;
+  spotEurUsd: SpotUsdBrlQuote | null;
 }> {
   let spotUsdBrl: SpotUsdBrlQuote | null = null;
   let spotUsdArs: SpotUsdArsQuote | null = null;
+  let spotEurUsd: SpotUsdBrlQuote | null = null;
 
   type LiveSpotSource = 'fx-idc' | 'wise' | 'yahoo' | 'awesomeapi';
 
@@ -615,6 +617,7 @@ async function fetchSpotRates(): Promise<{
       provider?: LiveSpotSource;
       USDBRL?: RawSpotPair;
       USDARS?: RawSpotPair;
+      EURUSD?: RawSpotPair;
       rates?: { BRL?: number; ARS?: number };
       time_last_update_unix?: number;
     }>(withCacheBuster('/api/usdbrl'), 6000);
@@ -634,6 +637,10 @@ async function fetchSpotRates(): Promise<{
 
     if (data.USDARS && !spotUsdArs) {
       spotUsdArs = parsePair(data.USDARS, 100, defaultSource);
+    }
+
+    if (data.EURUSD && !spotEurUsd) {
+      spotEurUsd = parsePair(data.EURUSD, 0.5, defaultSource);
     }
 
     if (data.rates?.BRL && !spotUsdBrl && data.rates.BRL > 1) {
@@ -657,7 +664,7 @@ async function fetchSpotRates(): Promise<{
     }
 
     if (spotUsdBrl && spotUsdArs) {
-      return { spotUsdBrl, spotUsdArs };
+      return { spotUsdBrl, spotUsdArs, spotEurUsd };
     }
   } catch {
     // Segue para tentativa 2
@@ -679,7 +686,7 @@ async function fetchSpotRates(): Promise<{
     }
 
     if (spotUsdBrl && spotUsdArs) {
-      return { spotUsdBrl, spotUsdArs };
+      return { spotUsdBrl, spotUsdArs, spotEurUsd };
     }
   } catch {
     // Segue para tentativa 3
@@ -713,7 +720,7 @@ async function fetchSpotRates(): Promise<{
     // Será preenchido pelos fallbacks
   }
 
-  return { spotUsdBrl, spotUsdArs };
+  return { spotUsdBrl, spotUsdArs, spotEurUsd };
 }
 
 async function fetchPixProvidersWithFallbacks(
@@ -1332,6 +1339,11 @@ export async function fetchLiveMarketBundle(): Promise<LiveMarketBundle> {
     spotUsdArs = cached?.spotUsdArs ?? CALIBRATED_FALLBACK_BUNDLE.spotUsdArs;
   }
 
+  const spotEurUsd =
+    spotResult.status === 'fulfilled' && spotResult.value.spotEurUsd
+      ? spotResult.value.spotEurUsd
+      : cached?.spotEurUsd ?? null;
+
   const isAllCache = pixSource === 'cache' && usdData.source === 'cache';
   if (isAllCache && !cached) {
     throw new Error('Offline sem cache prévio');
@@ -1345,6 +1357,7 @@ export async function fetchLiveMarketBundle(): Promise<LiveMarketBundle> {
     oficialBanks: usdData.oficialBanks,
     spotUsdBrl,
     spotUsdArs,
+    spotEurUsd,
     fetchedAt: new Date().toISOString(),
     pixSource,
     usdSource: usdData.source,

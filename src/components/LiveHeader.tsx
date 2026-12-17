@@ -42,6 +42,7 @@ interface LiveHeaderProps {
   isStandalone: boolean;
   davidGuardEnabled: boolean;
   resolvedTheme: ResolvedTheme;
+  activeTabLabel?: string;
   spotUsdBrl?: SpotUsdBrlQuote;
   spotUsdArs?: SpotUsdArsQuote;
   onToggleTheme: () => void;
@@ -60,6 +61,7 @@ export const LiveHeader: React.FC<LiveHeaderProps> = ({
   isStandalone,
   davidGuardEnabled,
   resolvedTheme,
+  activeTabLabel = 'Calculadora',
   spotUsdBrl,
   spotUsdArs,
   onToggleTheme,
@@ -124,7 +126,7 @@ export const LiveHeader: React.FC<LiveHeaderProps> = ({
                 PesoPix
               </h1>
               <span className="rounded-md bg-[#5664F5]/12 px-1.5 py-0.5 text-[9px] sm:text-[10px] font-extrabold tracking-tight text-[var(--brand-primary)] whitespace-nowrap">
-                Calculadora
+                {activeTabLabel}
               </span>
             </div>
 

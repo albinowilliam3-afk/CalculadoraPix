@@ -6,13 +6,18 @@ export type ExpenseCategory =
   | 'passeio'
   | 'outros';
 
-export const EXPENSE_CATEGORIES: Array<{ id: ExpenseCategory; label: string; emoji: string }> = [
-  { id: 'comida', label: 'Comida', emoji: '🍽️' },
-  { id: 'transporte', label: 'Transporte', emoji: '🚕' },
-  { id: 'compras', label: 'Compras', emoji: '🛍️' },
-  { id: 'hospedagem', label: 'Hospedagem', emoji: '🏨' },
-  { id: 'passeio', label: 'Passeio', emoji: '🎟️' },
-  { id: 'outros', label: 'Outros', emoji: '🧾' },
+export const EXPENSE_CATEGORIES: Array<{
+  id: ExpenseCategory;
+  label: string;
+  emoji: string;
+  color: string;
+}> = [
+  { id: 'comida', label: 'Comida', emoji: '🍽️', color: '#F97316' },
+  { id: 'transporte', label: 'Transporte', emoji: '🚕', color: '#0EA5E9' },
+  { id: 'compras', label: 'Compras', emoji: '🛍️', color: '#8B5CF6' },
+  { id: 'hospedagem', label: 'Hospedagem', emoji: '🏨', color: '#10B981' },
+  { id: 'passeio', label: 'Passeio', emoji: '🎟️', color: '#EC4899' },
+  { id: 'outros', label: 'Outros', emoji: '🧾', color: '#64748B' },
 ];
 
 export type TripAccountType = 'ars' | 'brl';
@@ -94,6 +99,8 @@ export function computeBrlEffectiveUsdRate(
   return safeSpot * (1 + profile.spreadPct / 100) * (1 + profile.iofPct / 100);
 }
 
+export type ExpensePayer = 'me' | 'partner';
+
 export interface TripExpense {
   id: string;
   createdAt: string;
@@ -101,6 +108,8 @@ export interface TripExpense {
   category: ExpenseCategory;
   /** Em qual conta entra: 'ars' (a pagar em Pesos) ou 'brl' (a pagar em Reais) */
   accountType: TripAccountType;
+  /** Quem pagou o gasto (para acerto entre 2 pessoas / casal / amigo) */
+  paidBy?: ExpensePayer;
   /** Moeda em que o gasto foi digitado */
   originalCurrency: ExpenseCurrency;
   /** Valor digitado na moeda original */
@@ -132,6 +141,10 @@ export interface TripBook {
   brlProfileId: BrlProfileId;
   budgetArs: number | null;
   budgetBrl: number | null;
+  /** Quantidade opcional de dias da viagem para calcular meta diária */
+  days: number | null;
+  /** Nomes das 2 pessoas para rachar gastos (ex: ['Eu', 'David']) */
+  participants: [string, string];
   expenses: TripExpense[];
 }
 
@@ -164,6 +177,8 @@ export function createDefaultTripBook(
     brlProfileId,
     budgetArs: null,
     budgetBrl: null,
+    days: null,
+    participants: ['Eu', 'Parceiro(a)'],
     expenses: [],
   };
 }
@@ -209,6 +224,7 @@ function normalizeExpense(raw: Partial<TripExpense> & LegacyExpense): TripExpens
     description: raw.description || '',
     category: raw.category || 'outros',
     accountType,
+    paidBy: raw.paidBy === 'partner' ? 'partner' : 'me',
     originalCurrency,
     originalAmount,
     usdLocked,
@@ -290,6 +306,107 @@ export function getExpenseLiveBrl(
     return expense.usdLocked * liveUsdBrlEffective;
   }
   return expense.brl;
+}
+
+export function exportTripsBackupJson(store: TripsStore): string {
+  return JSON.stringify(
+    {
+      app: 'PesoPix',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      store,
+    },
+    null,
+    2
+  );
+}
+
+export function parseTripsBackupJson(rawText: string): TripsStore | null {
+  try {
+    const parsed = JSON.parse(rawText) as {
+      store?: Partial<TripsStore>;
+      trips?: TripBook[];
+      activeTripId?: string;
+    };
+    const candidate = parsed.store || parsed;
+    if (!Array.isArray(candidate.trips) || candidate.trips.length === 0) return null;
+    const trips: TripBook[] = candidate.trips.map((t) => ({
+      ...createDefaultTripBook(
+        t.name || 'Viagem Restaurada',
+        t.arsBankSlug || 'uala',
+        t.brlProfileId || 'nomad'
+      ),
+      ...t,
+      participants:
+        Array.isArray(t.participants) && t.participants.length === 2
+          ? [String(t.participants[0] || 'Eu'), String(t.participants[1] || 'Parceiro(a)')]
+          : ['Eu', 'Parceiro(a)'],
+      days: typeof t.days === 'number' && t.days > 0 ? Math.floor(t.days) : null,
+      expenses: Array.isArray(t.expenses)
+        ? t.expenses.map((e) => normalizeExpense(e as Partial<TripExpense> & LegacyExpense))
+        : [],
+    }));
+    const activeTripId = trips.some((t) => t.id === candidate.activeTripId)
+      ? (candidate.activeTripId as string)
+      : trips[0].id;
+    return { activeTripId, trips };
+  } catch {
+    return null;
+  }
+}
+
+export function buildTripWhatsAppSummary(params: {
+  trip: TripBook;
+  accountTab: TripAccountType;
+  liveBankName: string;
+  liveBankAsk: number;
+  brlProfileName: string;
+  liveUsdBrlEffective: number;
+  totalLive: number;
+  totalUsdLocked: number;
+  count: number;
+  settlementText?: string | null;
+}): string {
+  const {
+    trip,
+    accountTab,
+    liveBankName,
+    liveBankAsk,
+    brlProfileName,
+    liveUsdBrlEffective,
+    totalLive,
+    totalUsdLocked,
+    count,
+    settlementText,
+  } = params;
+
+  const fmtArs = (n: number) =>
+    new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+  const fmtBrl = (n: number) =>
+    new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+
+  const lines: string[] = [
+    `✈️ *${trip.name}* — Resumo PesoPix`,
+    accountTab === 'ars'
+      ? `🇦🇷 *Conta em Pesos:* $ ${fmtArs(totalLive)} ARS (${count} ${count === 1 ? 'gasto' : 'gastos'})`
+      : `🇧🇷 *Conta em Reais:* R$ ${fmtBrl(totalLive)} (${count} ${count === 1 ? 'gasto' : 'gastos'})`,
+  ];
+
+  if (totalUsdLocked > 0) {
+    lines.push(`💵 Fatura em dólar: US$ ${totalUsdLocked.toFixed(2)}`);
+  }
+
+  lines.push(
+    accountTab === 'ars'
+      ? `🏦 Cotação ${liveBankName}: US$ 1 = $ ${fmtArs(liveBankAsk)}`
+      : `💳 Perfil ${brlProfileName}: US$ 1 = R$ ${fmtBrl(liveUsdBrlEffective)}`
+  );
+
+  if (settlementText) {
+    lines.push(`🤝 Acerto: ${settlementText}`);
+  }
+
+  return lines.join('\n');
 }
 
 export function expensesToCsv(

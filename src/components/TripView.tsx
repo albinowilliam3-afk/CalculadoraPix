@@ -1,30 +1,44 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
   Check,
   ChevronDown,
   Download,
+  Handshake,
   Pencil,
   Plane,
   Plus,
+  Share2,
   Trash2,
   TrendingDown,
   TrendingUp,
+  Upload,
   Wallet,
   X,
 } from 'lucide-react';
 import { EMPIRICAL_EUR_TO_USD_CARD_RATE, roundUp2Decimals } from '../lib/calculator';
-import { formatArs, formatBrl, formatUsd, parseFlexibleDecimal } from '../lib/formatters';
+import {
+  formatArs,
+  formatBrl,
+  formatPct,
+  formatUsd,
+  parseFlexibleDecimal,
+} from '../lib/formatters';
 import {
   BRL_ACCOUNT_PROFILES,
+  buildTripWhatsAppSummary,
   computeBrlEffectiveUsdRate,
   EXPENSE_CATEGORIES,
   expensesToCsv,
+  exportTripsBackupJson,
   getBrlProfile,
   getExpenseLiveArs,
   getExpenseLiveBrl,
+  parseTripsBackupJson,
   type BrlProfileId,
   type ExpenseCategory,
   type ExpenseCurrency,
+  type ExpensePayer,
   type TripAccountType,
   type TripBook,
   type TripExpense,
@@ -40,11 +54,14 @@ interface TripViewProps {
   spotUsdBrl: number;
   spotUsdArs: number;
   usdBrlBandeira: number;
+  liveEurToUsd?: number;
   onSelectTrip: (tripId: string) => void;
-  onCreateTrip: (name: string) => void;
+  onCreateTrip: (name: string, days?: number | null) => void;
   onDeleteTrip: (tripId: string) => void;
+  onRestoreBackup: (restored: TripsStore) => void;
   onUpdateTripBank: (bankSlug: string) => void;
   onUpdateTripBrlProfile: (profileId: BrlProfileId) => void;
+  onUpdateTripMeta: (patch: { days?: number | null; participants?: [string, string] }) => void;
   onAddExpense: (expense: Omit<TripExpense, 'id' | 'createdAt'>) => void;
   onDeleteExpense: (id: string) => void;
   onClearAccountExpenses: (accountType: TripAccountType) => void;
@@ -59,6 +76,16 @@ function formatOriginalAmount(amount: number, currency: ExpenseCurrency): string
   return `$ ${formatArs(amount, 0)} ARS`;
 }
 
+function isSameLocalDay(iso: string): boolean {
+  const d = new Date(iso);
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
+
 export const TripView: React.FC<TripViewProps> = ({
   store,
   activeTrip,
@@ -66,11 +93,14 @@ export const TripView: React.FC<TripViewProps> = ({
   spotUsdBrl,
   spotUsdArs,
   usdBrlBandeira,
+  liveEurToUsd,
   onSelectTrip,
   onCreateTrip,
   onDeleteTrip,
+  onRestoreBackup,
   onUpdateTripBank,
   onUpdateTripBrlProfile,
+  onUpdateTripMeta,
   onAddExpense,
   onDeleteExpense,
   onClearAccountExpenses,
@@ -81,9 +111,17 @@ export const TripView: React.FC<TripViewProps> = ({
   const [filterCat, setFilterCat] = useState<'all' | ExpenseCategory>('all');
   const [isTripSwitcherOpen, setIsTripSwitcherOpen] = useState(false);
   const [newTripName, setNewTripName] = useState('');
+  const [newTripDays, setNewTripDays] = useState('');
+  const [partnerNameInput, setPartnerNameInput] = useState(
+    activeTrip.participants?.[1] || 'Parceiro(a)'
+  );
+  const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [isAccountConfigOpen, setIsAccountConfigOpen] = useState(false);
   const [isBudgetEditing, setIsBudgetEditing] = useState(false);
   const [budgetInput, setBudgetInput] = useState('');
+  const [daysInput, setDaysInput] = useState(activeTrip.days ? String(activeTrip.days) : '');
   const [confirmClear, setConfirmClear] = useState(false);
 
   // Modal de adicionar gasto na conta ativa
@@ -92,6 +130,15 @@ export const TripView: React.FC<TripViewProps> = ({
   const [addAmountInput, setAddAmountInput] = useState('');
   const [addDescInput, setAddDescInput] = useState('');
   const [addCatInput, setAddCatInput] = useState<ExpenseCategory>('comida');
+  const [addPaidBy, setAddPaidBy] = useState<ExpensePayer>('me');
+
+  const eurToUsdRate =
+    liveEurToUsd && liveEurToUsd > 0.5 ? liveEurToUsd : EMPIRICAL_EUR_TO_USD_CARD_RATE;
+
+  const participants: [string, string] =
+    activeTrip.participants && activeTrip.participants.length === 2
+      ? activeTrip.participants
+      : ['Eu', 'Parceiro(a)'];
 
   const selectedBank = useMemo(() => {
     return (
@@ -115,29 +162,41 @@ export const TripView: React.FC<TripViewProps> = ({
     [activeTrip.expenses]
   );
 
-  // Totais AO VIVO da Conta em Pesos (ARS)
+  // Totais AO VIVO da Conta em Pesos (ARS) — separando fatura em dólar vs Pix/fixo
   const arsTotals = useMemo(() => {
     let liveArs = 0;
+    let fixedArs = 0;
     let purchaseArs = 0;
     let totalUsdLocked = 0;
-    let totalBrlOriginal = 0;
+    let spentToday = 0;
+    let paidByMe = 0;
+    let paidByPartner = 0;
     const byCat = new Map<ExpenseCategory, number>();
 
     for (const e of arsExpenses) {
       const currentArs = getExpenseLiveArs(e, liveBankAsk);
       liveArs += currentArs;
       purchaseArs += e.ars;
-      if (e.usdLocked && e.usdLocked > 0) totalUsdLocked += e.usdLocked;
-      totalBrlOriginal += e.brl;
+      if (e.usdLocked && e.usdLocked > 0) {
+        totalUsdLocked += e.usdLocked;
+      } else {
+        fixedArs += currentArs;
+      }
+      if (isSameLocalDay(e.createdAt)) spentToday += currentArs;
+      if (e.paidBy === 'partner') paidByPartner += currentArs;
+      else paidByMe += currentArs;
       byCat.set(e.category, (byCat.get(e.category) || 0) + currentArs);
     }
 
     return {
       liveArs,
+      fixedArs,
       purchaseArs,
       deltaArs: liveArs - purchaseArs,
       totalUsdLocked,
-      totalBrlOriginal,
+      spentToday,
+      paidByMe,
+      paidByPartner,
       byCat,
     };
   }, [arsExpenses, liveBankAsk]);
@@ -145,23 +204,38 @@ export const TripView: React.FC<TripViewProps> = ({
   // Totais AO VIVO da Conta em Reais (BRL)
   const brlTotals = useMemo(() => {
     let liveBrl = 0;
+    let fixedBrl = 0;
     let purchaseBrl = 0;
     let totalUsdLocked = 0;
+    let spentToday = 0;
+    let paidByMe = 0;
+    let paidByPartner = 0;
     const byCat = new Map<ExpenseCategory, number>();
 
     for (const e of brlExpenses) {
       const currentBrl = getExpenseLiveBrl(e, liveUsdBrlEffective);
       liveBrl += currentBrl;
       purchaseBrl += e.brl;
-      if (e.usdLocked && e.usdLocked > 0) totalUsdLocked += e.usdLocked;
+      if (e.usdLocked && e.usdLocked > 0) {
+        totalUsdLocked += e.usdLocked;
+      } else {
+        fixedBrl += currentBrl;
+      }
+      if (isSameLocalDay(e.createdAt)) spentToday += currentBrl;
+      if (e.paidBy === 'partner') paidByPartner += currentBrl;
+      else paidByMe += currentBrl;
       byCat.set(e.category, (byCat.get(e.category) || 0) + currentBrl);
     }
 
     return {
       liveBrl,
+      fixedBrl,
       purchaseBrl,
       deltaBrl: liveBrl - purchaseBrl,
       totalUsdLocked,
+      spentToday,
+      paidByMe,
+      paidByPartner,
       byCat,
     };
   }, [brlExpenses, liveUsdBrlEffective]);
@@ -174,13 +248,66 @@ export const TripView: React.FC<TripViewProps> = ({
 
   const activeBudget = accountTab === 'ars' ? activeTrip.budgetArs : activeTrip.budgetBrl;
   const activeTotal = accountTab === 'ars' ? arsTotals.liveArs : brlTotals.liveBrl;
-  const budgetPct = activeBudget && activeBudget > 0 ? Math.min(100, (activeTotal / activeBudget) * 100) : 0;
+  const activeSpentToday = accountTab === 'ars' ? arsTotals.spentToday : brlTotals.spentToday;
+  const budgetPct =
+    activeBudget && activeBudget > 0 ? Math.min(100, (activeTotal / activeBudget) * 100) : 0;
   const budgetRemaining = activeBudget && activeBudget > 0 ? activeBudget - activeTotal : null;
+  const dailyBudget =
+    activeBudget && activeBudget > 0 && activeTrip.days && activeTrip.days > 0
+      ? activeBudget / activeTrip.days
+      : null;
+
+  // Distribuição visual por categoria
+  const categoryBreakdown = useMemo(() => {
+    const map = accountTab === 'ars' ? arsTotals.byCat : brlTotals.byCat;
+    if (activeTotal <= 0) return [];
+    return EXPENSE_CATEGORIES.map((c) => {
+      const amount = map.get(c.id) || 0;
+      return { ...c, amount, pct: (amount / activeTotal) * 100 };
+    })
+      .filter((c) => c.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+  }, [accountTab, activeTotal, arsTotals.byCat, brlTotals.byCat]);
+
+  // Acerto de contas entre 2 pessoas (exibe automaticamente se houver gasto do parceiro)
+  const settlement = useMemo(() => {
+    const me = accountTab === 'ars' ? arsTotals.paidByMe : brlTotals.paidByMe;
+    const partner = accountTab === 'ars' ? arsTotals.paidByPartner : brlTotals.paidByPartner;
+    if (partner <= 0) return null;
+    const diff = (me - partner) / 2;
+    if (Math.abs(diff) < (accountTab === 'ars' ? 1 : 0.05)) {
+      return {
+        me,
+        partner,
+        text: `Tudo quitado entre ${participants[0]} e ${participants[1]}!`,
+      };
+    }
+    const amt =
+      accountTab === 'ars'
+        ? `$ ${formatArs(Math.abs(diff), 0)}`
+        : `R$ ${formatBrl(Math.abs(diff))}`;
+    return {
+      me,
+      partner,
+      text:
+        diff > 0
+          ? `${participants[1]} deve ${amt} para ${participants[0]}`
+          : `${participants[0]} deve ${amt} para ${participants[1]}`,
+    };
+  }, [
+    accountTab,
+    arsTotals.paidByMe,
+    arsTotals.paidByPartner,
+    brlTotals.paidByMe,
+    brlTotals.paidByPartner,
+    participants,
+  ]);
 
   const openAddModal = () => {
     setAddCurrency(accountTab === 'ars' ? 'BRL' : 'ARS');
     setAddAmountInput('');
     setAddDescInput('');
+    setAddPaidBy('me');
     setIsAddOpen(true);
   };
 
@@ -196,9 +323,9 @@ export const TripView: React.FC<TripViewProps> = ({
       } else if (addCurrency === 'USD') {
         usdLocked = roundUp2Decimals(val);
       } else if (addCurrency === 'EUR') {
-        usdLocked = roundUp2Decimals(val * EMPIRICAL_EUR_TO_USD_CARD_RATE);
+        usdLocked = roundUp2Decimals(val * eurToUsdRate);
       } else {
-        usdLocked = null; // Já em ARS fixo
+        usdLocked = null;
       }
       const arsNow = usdLocked ? usdLocked * liveBankAsk : val;
       const brlRef =
@@ -212,15 +339,14 @@ export const TripView: React.FC<TripViewProps> = ({
       return { val, usdLocked, arsNow, brlNow: brlRef };
     }
 
-    // Conta em Reais (BRL)
     if (addCurrency === 'ARS') {
       usdLocked = spotUsdArs > 0 ? roundUp2Decimals(val / spotUsdArs) : null;
     } else if (addCurrency === 'USD') {
       usdLocked = roundUp2Decimals(val);
     } else if (addCurrency === 'EUR') {
-      usdLocked = roundUp2Decimals(val * EMPIRICAL_EUR_TO_USD_CARD_RATE);
+      usdLocked = roundUp2Decimals(val * eurToUsdRate);
     } else {
-      usdLocked = null; // Já em BRL fixo
+      usdLocked = null;
     }
     const brlNow = usdLocked ? usdLocked * liveUsdBrlEffective : val;
     const arsRef = addCurrency === 'ARS' ? val : usdLocked ? usdLocked * spotUsdArs : 0;
@@ -229,6 +355,7 @@ export const TripView: React.FC<TripViewProps> = ({
     accountTab,
     addAmountInput,
     addCurrency,
+    eurToUsdRate,
     liveBankAsk,
     liveUsdBrlEffective,
     spotUsdArs,
@@ -242,17 +369,22 @@ export const TripView: React.FC<TripViewProps> = ({
       description: addDescInput.trim(),
       category: addCatInput,
       accountType: accountTab,
+      paidBy: addPaidBy,
       originalCurrency: addCurrency,
       originalAmount: addPreview.val,
       usdLocked: addPreview.usdLocked,
       brl: addPreview.brlNow,
       ars: addPreview.arsNow,
       usd: addPreview.usdLocked,
-      methodKind: 'card',
+      methodKind: addPreview.usdLocked ? 'card' : 'pix',
       methodLabel:
         accountTab === 'ars'
-          ? selectedBank?.prettyName || 'Conta Pesos'
-          : brlProfile.shortName,
+          ? addPreview.usdLocked
+            ? selectedBank?.prettyName || 'Cartão USD'
+            : 'Pesos fixo'
+          : addPreview.usdLocked
+            ? brlProfile.shortName
+            : 'Reais fixo',
       rate:
         addPreview.brlNow > 0 && addPreview.arsNow > 0
           ? addPreview.arsNow / addPreview.brlNow
@@ -266,7 +398,9 @@ export const TripView: React.FC<TripViewProps> = ({
 
   const handleSaveBudget = () => {
     const val = parseFlexibleDecimal(budgetInput);
+    const daysNum = Math.floor(parseFlexibleDecimal(daysInput));
     onUpdateBudget(accountTab, val > 0 ? val : null);
+    onUpdateTripMeta({ days: daysNum > 0 ? daysNum : null });
     setIsBudgetEditing(false);
   };
 
@@ -282,11 +416,64 @@ export const TripView: React.FC<TripViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleShareWhatsApp = () => {
+    const text = buildTripWhatsAppSummary({
+      trip: activeTrip,
+      accountTab,
+      liveBankName: selectedBank?.prettyName || 'Ualá',
+      liveBankAsk,
+      brlProfileName: brlProfile.name,
+      liveUsdBrlEffective,
+      totalLive: activeTotal,
+      totalUsdLocked: accountTab === 'ars' ? arsTotals.totalUsdLocked : brlTotals.totalUsdLocked,
+      count: currentExpenses.length,
+      settlementText: settlement?.text ?? null,
+    });
+    if (navigator.share) {
+      navigator.share({ text }).catch(() => {
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+      });
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleDownloadBackup = () => {
+    const json = exportTripsBackupJson(store);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pesopix-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupFeedback('Backup baixado com sucesso!');
+  };
+
+  const handleImportBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const restored = parseTripsBackupJson(String(reader.result || ''));
+      if (restored) {
+        onRestoreBackup(restored);
+        setBackupFeedback(`Restaurado (${restored.trips.length} viagens)!`);
+      } else {
+        setBackupFeedback('Arquivo inválido. Use um backup .json do PesoPix.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   const handleCreateTripSubmit = () => {
     const name = newTripName.trim();
     if (!name) return;
-    onCreateTrip(name);
+    const daysNum = Math.floor(parseFlexibleDecimal(newTripDays));
+    onCreateTrip(name, daysNum > 0 ? daysNum : null);
     setNewTripName('');
+    setNewTripDays('');
     setIsTripSwitcherOpen(false);
   };
 
@@ -299,11 +486,15 @@ export const TripView: React.FC<TripViewProps> = ({
 
   return (
     <section aria-label="Gastos da viagem" className="space-y-4">
-      {/* Barra de Viagem Ativa (Múltiplas Viagens) */}
+      {/* Barra de Viagem Ativa (Múltiplas Viagens + Backup) */}
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => setIsTripSwitcherOpen(true)}
+          onClick={() => {
+            setPartnerNameInput(participants[1]);
+            setBackupFeedback(null);
+            setIsTripSwitcherOpen(true);
+          }}
           className="bank-surface flex min-h-[42px] min-w-0 items-center gap-2 rounded-2xl px-3.5 py-2 text-left transition active:scale-[0.98]"
         >
           <Plane className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
@@ -326,7 +517,7 @@ export const TripView: React.FC<TripViewProps> = ({
         </button>
       </div>
 
-      {/* Seletor das 2 Contas Separadas: Pagar em Pesos vs Pagar em Reais */}
+      {/* Seletor das 2 Contas Separadas */}
       <div
         role="tablist"
         aria-label="Selecionar conta da viagem"
@@ -385,26 +576,41 @@ export const TripView: React.FC<TripViewProps> = ({
         </button>
       </div>
 
-      {/* Card Hero da Conta Ativa (Visual diferenciado por moeda) */}
+      {/* Card Hero da Conta Ativa */}
       {accountTab === 'ars' ? (
         <div className="neobank-virtual-card rounded-[28px] p-5">
           <div className="relative z-10 flex items-start justify-between gap-2">
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 animate-pulse" />
-                Atualizado ao vivo em Pesos
+                {arsTotals.totalUsdLocked > 0
+                  ? 'Atualizado ao vivo em Pesos'
+                  : 'Total em Pesos (Pix / fixo)'}
               </div>
               <p className="mt-2 text-3xl font-black tracking-tight text-white tabular-nums">
                 $ {formatArs(arsTotals.liveArs)}
               </p>
               <p className="mt-0.5 text-xs font-bold text-white/85 tabular-nums">
-                Fatura em dólar: US$ {formatUsd(arsTotals.totalUsdLocked)} • {arsExpenses.length}{' '}
-                {arsExpenses.length === 1 ? 'gasto' : 'gastos'}
+                {arsTotals.totalUsdLocked > 0 && (
+                  <>Fatura USD: US$ {formatUsd(arsTotals.totalUsdLocked)}</>
+                )}
+                {arsTotals.totalUsdLocked > 0 && arsTotals.fixedArs > 0 && ' • '}
+                {arsTotals.fixedArs > 0 && <>Pix/fixo: $ {formatArs(arsTotals.fixedArs, 0)}</>}
+                {arsTotals.totalUsdLocked === 0 && arsTotals.fixedArs === 0 && 'Nenhum gasto ainda'}
               </p>
             </div>
+            {arsExpenses.length > 0 && (
+              <button
+                type="button"
+                onClick={handleShareWhatsApp}
+                aria-label="Compartilhar resumo no WhatsApp"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-md active:scale-95"
+              >
+                <Share2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
-          {/* Banco argentino escolhido para pagar a conta */}
           <button
             type="button"
             onClick={() => setIsAccountConfigOpen(true)}
@@ -420,7 +626,7 @@ export const TripView: React.FC<TripViewProps> = ({
               )}
               <div className="min-w-0">
                 <span className="block text-[10px] font-bold text-white/75">
-                  Cotação ao vivo para pagar
+                  Cotação ao vivo para pagar fatura USD
                 </span>
                 <span className="block truncate text-xs font-black text-white">
                   {selectedBank?.prettyName || 'Ualá'} • US$ 1 = $ {formatArs(liveBankAsk, 2)}
@@ -432,7 +638,6 @@ export const TripView: React.FC<TripViewProps> = ({
             </span>
           </button>
 
-          {/* Variação desde o momento da compra */}
           {Math.abs(arsTotals.deltaArs) >= 1 && (
             <div className="relative z-10 mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/20 px-3 py-1 text-[11px] font-extrabold text-white">
               {arsTotals.deltaArs <= 0 ? (
@@ -441,51 +646,62 @@ export const TripView: React.FC<TripViewProps> = ({
                 <TrendingUp className="h-3.5 w-3.5 text-amber-300" />
               )}
               {arsTotals.deltaArs <= 0
-                ? `Dólar caiu: você paga $ ${formatArs(Math.abs(arsTotals.deltaArs), 0)} a menos que na compra`
-                : `Dólar subiu: +$ ${formatArs(arsTotals.deltaArs, 0)} em relação ao dia da compra`}
+                ? `Dólar caiu: $ ${formatArs(Math.abs(arsTotals.deltaArs), 0)} a menos que na compra`
+                : `Dólar subiu: +$ ${formatArs(arsTotals.deltaArs, 0)} desde o dia da compra`}
             </div>
           )}
 
-          {/* Orçamento opcional da Conta em Pesos */}
+          {/* Orçamento + Meta Diária */}
           <div className="relative z-10 mt-3.5 rounded-2xl bg-black/15 p-3">
             {isBudgetEditing ? (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={budgetInput}
-                  onChange={(e) => setBudgetInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveBudget();
-                  }}
-                  placeholder="Orçamento em ARS (ex: 500000)"
-                  className="min-h-[38px] flex-1 rounded-xl bg-white/95 px-3 text-xs font-bold text-slate-900 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveBudget}
-                  aria-label="Salvar orçamento"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500 text-white"
-                >
-                  <Check className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsBudgetEditing(false)}
-                  aria-label="Cancelar"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/20 text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(e.target.value)}
+                    placeholder="Orçamento em ARS (ex: 500000)"
+                    className="min-h-[38px] flex-1 rounded-xl bg-white/95 px-3 text-xs font-bold text-slate-900 outline-none"
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={daysInput}
+                    onChange={(e) => setDaysInput(e.target.value)}
+                    placeholder="Dias"
+                    className="min-h-[38px] w-16 rounded-xl bg-white/95 px-2 text-center text-xs font-bold text-slate-900 outline-none"
+                  />
+                </div>
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsBudgetEditing(false)}
+                    className="rounded-xl bg-white/20 px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveBudget}
+                    className="rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-white"
+                  >
+                    Salvar
+                  </button>
+                </div>
               </div>
             ) : activeBudget ? (
               <div>
                 <div className="flex items-center justify-between text-[11px] font-bold text-white/90">
-                  <span>Orçamento: $ {formatArs(activeBudget, 0)}</span>
+                  <span>
+                    Orçamento: $ {formatArs(activeBudget, 0)}
+                    {activeTrip.days ? ` (${activeTrip.days}d)` : ''}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
                       setBudgetInput(String(activeBudget));
+                      setDaysInput(activeTrip.days ? String(activeTrip.days) : '');
                       setIsBudgetEditing(true);
                     }}
                     className="inline-flex items-center gap-1 underline decoration-white/50 underline-offset-2"
@@ -512,29 +728,37 @@ export const TripView: React.FC<TripViewProps> = ({
                     }`}
                   />
                 </div>
-                <p className="mt-1.5 text-[11px] font-semibold text-white/85">
-                  {budgetRemaining !== null && budgetRemaining >= 0
-                    ? `Restam $ ${formatArs(budgetRemaining, 0)} (${(100 - budgetPct).toFixed(0)}%)`
-                    : `Ultrapassou $ ${formatArs(Math.abs(budgetRemaining || 0), 0)} do orçamento`}
-                </p>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-white/85 tabular-nums">
+                  <span>
+                    {budgetRemaining !== null && budgetRemaining >= 0
+                      ? `Restam $ ${formatArs(budgetRemaining, 0)}`
+                      : `Passou $ ${formatArs(Math.abs(budgetRemaining || 0), 0)}`}
+                  </span>
+                  {dailyBudget && (
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3 w-3" />
+                      Meta/dia: $ {formatArs(dailyBudget, 0)} (hoje: $ {formatArs(activeSpentToday, 0)})
+                    </span>
+                  )}
+                </div>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => {
                   setBudgetInput('');
+                  setDaysInput(activeTrip.days ? String(activeTrip.days) : '');
                   setIsBudgetEditing(true);
                 }}
                 className="flex w-full items-center justify-between text-xs font-bold text-white/90"
               >
-                <span>Definir orçamento em Pesos (opcional)</span>
+                <span>Definir orçamento &amp; meta diária (opcional)</span>
                 <span className="rounded-lg bg-white/20 px-2 py-0.5 text-[10px]">Definir</span>
               </button>
             )}
           </div>
         </div>
       ) : (
-        /* Card Hero da Conta em Reais (BRL) — Visual Verde/Teal Conta Global */
         <div
           style={{
             background: 'linear-gradient(135deg, #059669 0%, #0D9488 55%, #0F766E 100%)',
@@ -552,13 +776,26 @@ export const TripView: React.FC<TripViewProps> = ({
                 R$ {formatBrl(brlTotals.liveBrl)}
               </p>
               <p className="mt-0.5 text-xs font-bold text-white/85 tabular-nums">
-                Equivalente em dólar: US$ {formatUsd(brlTotals.totalUsdLocked)} •{' '}
-                {brlExpenses.length} {brlExpenses.length === 1 ? 'gasto' : 'gastos'}
+                {brlTotals.totalUsdLocked > 0 && (
+                  <>Equivalente USD: US$ {formatUsd(brlTotals.totalUsdLocked)}</>
+                )}
+                {brlTotals.totalUsdLocked > 0 && brlTotals.fixedBrl > 0 && ' • '}
+                {brlTotals.fixedBrl > 0 && <>Reais fixo: R$ {formatBrl(brlTotals.fixedBrl)}</>}
+                {brlTotals.totalUsdLocked === 0 && brlTotals.fixedBrl === 0 && 'Nenhum gasto ainda'}
               </p>
             </div>
+            {brlExpenses.length > 0 && (
+              <button
+                type="button"
+                onClick={handleShareWhatsApp}
+                aria-label="Compartilhar resumo no WhatsApp"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-md active:scale-95"
+              >
+                <Share2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
-          {/* Perfil brasileiro escolhido (Nomad / Wise / Cartão BR) */}
           <button
             type="button"
             onClick={() => setIsAccountConfigOpen(true)}
@@ -566,7 +803,8 @@ export const TripView: React.FC<TripViewProps> = ({
           >
             <div className="min-w-0">
               <span className="block text-[10px] font-bold text-white/80">
-                {brlProfile.name} • {brlProfile.spreadPct}% spread + {brlProfile.iofPct}% IOF
+                {brlProfile.name} • {formatPct(brlProfile.spreadPct, 1)} spread +{' '}
+                {formatPct(brlProfile.iofPct, 1)} IOF
               </span>
               <span className="block truncate text-xs font-black text-white tabular-nums">
                 US$ 1 efetivo = R$ {formatBrl(liveUsdBrlEffective)} (comercial R${' '}
@@ -578,7 +816,6 @@ export const TripView: React.FC<TripViewProps> = ({
             </span>
           </button>
 
-          {/* Variação desde a compra */}
           {Math.abs(brlTotals.deltaBrl) >= 0.05 && (
             <div className="relative z-10 mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/20 px-3 py-1 text-[11px] font-extrabold text-white">
               {brlTotals.deltaBrl <= 0 ? (
@@ -592,46 +829,57 @@ export const TripView: React.FC<TripViewProps> = ({
             </div>
           )}
 
-          {/* Orçamento opcional da Conta em Reais */}
+          {/* Orçamento + Meta Diária em Reais */}
           <div className="relative z-10 mt-3.5 rounded-2xl bg-black/15 p-3">
             {isBudgetEditing ? (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={budgetInput}
-                  onChange={(e) => setBudgetInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveBudget();
-                  }}
-                  placeholder="Orçamento em R$ (ex: 3000)"
-                  className="min-h-[38px] flex-1 rounded-xl bg-white/95 px-3 text-xs font-bold text-slate-900 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveBudget}
-                  aria-label="Salvar orçamento"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-lime-500 text-slate-950"
-                >
-                  <Check className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsBudgetEditing(false)}
-                  aria-label="Cancelar"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/20 text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(e.target.value)}
+                    placeholder="Orçamento em R$ (ex: 3000)"
+                    className="min-h-[38px] flex-1 rounded-xl bg-white/95 px-3 text-xs font-bold text-slate-900 outline-none"
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={daysInput}
+                    onChange={(e) => setDaysInput(e.target.value)}
+                    placeholder="Dias"
+                    className="min-h-[38px] w-16 rounded-xl bg-white/95 px-2 text-center text-xs font-bold text-slate-900 outline-none"
+                  />
+                </div>
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsBudgetEditing(false)}
+                    className="rounded-xl bg-white/20 px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveBudget}
+                    className="rounded-xl bg-lime-400 px-3 py-1.5 text-[11px] font-extrabold text-slate-950"
+                  >
+                    Salvar
+                  </button>
+                </div>
               </div>
             ) : activeBudget ? (
               <div>
                 <div className="flex items-center justify-between text-[11px] font-bold text-white/90">
-                  <span>Orçamento: R$ {formatBrl(activeBudget)}</span>
+                  <span>
+                    Orçamento: R$ {formatBrl(activeBudget)}
+                    {activeTrip.days ? ` (${activeTrip.days}d)` : ''}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
                       setBudgetInput(String(activeBudget));
+                      setDaysInput(activeTrip.days ? String(activeTrip.days) : '');
                       setIsBudgetEditing(true);
                     }}
                     className="inline-flex items-center gap-1 underline decoration-white/50 underline-offset-2"
@@ -658,22 +906,31 @@ export const TripView: React.FC<TripViewProps> = ({
                     }`}
                   />
                 </div>
-                <p className="mt-1.5 text-[11px] font-semibold text-white/85">
-                  {budgetRemaining !== null && budgetRemaining >= 0
-                    ? `Restam R$ ${formatBrl(budgetRemaining)} (${(100 - budgetPct).toFixed(0)}%)`
-                    : `Ultrapassou R$ ${formatBrl(Math.abs(budgetRemaining || 0))} do orçamento`}
-                </p>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-white/85 tabular-nums">
+                  <span>
+                    {budgetRemaining !== null && budgetRemaining >= 0
+                      ? `Restam R$ ${formatBrl(budgetRemaining)}`
+                      : `Passou R$ ${formatBrl(Math.abs(budgetRemaining || 0))}`}
+                  </span>
+                  {dailyBudget && (
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3 w-3" />
+                      Meta/dia: R$ {formatBrl(dailyBudget)} (hoje: R$ {formatBrl(activeSpentToday)})
+                    </span>
+                  )}
+                </div>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => {
                   setBudgetInput('');
+                  setDaysInput(activeTrip.days ? String(activeTrip.days) : '');
                   setIsBudgetEditing(true);
                 }}
                 className="flex w-full items-center justify-between text-xs font-bold text-white/90"
               >
-                <span>Definir orçamento em Reais (opcional)</span>
+                <span>Definir orçamento &amp; meta diária (opcional)</span>
                 <span className="rounded-lg bg-white/20 px-2 py-0.5 text-[10px]">Definir</span>
               </button>
             )}
@@ -681,46 +938,79 @@ export const TripView: React.FC<TripViewProps> = ({
         </div>
       )}
 
-      {/* Filtros por categoria */}
-      {currentExpenses.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => setFilterCat('all')}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${
-              filterCat === 'all'
-                ? accountTab === 'ars'
-                  ? 'bg-[#5664F5] text-white'
-                  : 'bg-emerald-600 text-white'
-                : 'bank-surface text-[var(--text-secondary)]'
-            }`}
-          >
-            Todos ({currentExpenses.length})
-          </button>
-          {EXPENSE_CATEGORIES.map((c) => {
-            const catTotal =
-              accountTab === 'ars'
-                ? arsTotals.byCat.get(c.id) || 0
-                : brlTotals.byCat.get(c.id) || 0;
-            if (catTotal <= 0) return null;
-            return (
+      {/* Card Acerto de Contas entre 2 pessoas (estilo Tricount leve) */}
+      {settlement && (
+        <div className="bank-surface flex items-center gap-3 rounded-[22px] p-3.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#5664F5]/12 text-[var(--brand-primary)]">
+            <Handshake className="h-4.5 w-4.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-black text-[var(--text-primary)]">{settlement.text}</p>
+            <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+              {participants[0]}:{' '}
+              {accountTab === 'ars'
+                ? `$ ${formatArs(settlement.me, 0)}`
+                : `R$ ${formatBrl(settlement.me)}`}{' '}
+              • {participants[1]}:{' '}
+              {accountTab === 'ars'
+                ? `$ ${formatArs(settlement.partner, 0)}`
+                : `R$ ${formatBrl(settlement.partner)}`}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Gráfico de distribuição por categoria */}
+      {categoryBreakdown.length > 0 && (
+        <div className="bank-surface rounded-[24px] p-4">
+          <p className="text-xs font-extrabold text-[var(--text-secondary)]">
+            Distribuição por categoria
+          </p>
+          <div className="mt-2.5 flex h-2.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+            {categoryBreakdown.map((c) => (
+              <div
+                key={c.id}
+                style={{ width: `${c.pct}%`, backgroundColor: c.color }}
+                title={`${c.label}: ${formatPct(c.pct, 1)}`}
+              />
+            ))}
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFilterCat('all')}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                filterCat === 'all'
+                  ? accountTab === 'ars'
+                    ? 'bg-[#5664F5] text-white'
+                    : 'bg-emerald-600 text-white'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              Todos ({currentExpenses.length})
+            </button>
+            {categoryBreakdown.map((c) => (
               <button
                 key={c.id}
                 type="button"
-                onClick={() => setFilterCat(c.id)}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                onClick={() => setFilterCat(filterCat === c.id ? 'all' : c.id)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
                   filterCat === c.id
                     ? accountTab === 'ars'
                       ? 'bg-[#5664F5] text-white'
                       : 'bg-emerald-600 text-white'
-                    : 'bank-surface text-[var(--text-secondary)]'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                 }`}
               >
-                {c.emoji} {c.label} •{' '}
-                {accountTab === 'ars' ? `$ ${formatArs(catTotal, 0)}` : `R$ ${formatBrl(catTotal)}`}
+                <span
+                  aria-hidden="true"
+                  style={{ backgroundColor: c.color }}
+                  className="h-2 w-2 rounded-full"
+                />
+                {c.emoji} {c.label} {Math.round(c.pct)}%
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
       )}
 
@@ -769,7 +1059,7 @@ export const TripView: React.FC<TripViewProps> = ({
         <div className="bank-surface rounded-[28px] p-4">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-xs font-extrabold text-[var(--text-secondary)]">
-              Extrato da conta ({accountTab === 'ars' ? 'Pesos' : 'Reais'})
+              Extrato ({accountTab === 'ars' ? 'Pesos' : 'Reais'})
             </h3>
             <div className="flex items-center gap-1.5">
               <button
@@ -805,11 +1095,9 @@ export const TripView: React.FC<TripViewProps> = ({
           <ul className="divide-y divide-[var(--border-subtle)]">
             {visibleExpenses.map((e) => {
               const cat = categoryMeta(e.category);
-              const dateStr = new Date(e.createdAt).toLocaleString('pt-BR', {
+              const dateStr = new Date(e.createdAt).toLocaleDateString('pt-BR', {
                 day: '2-digit',
                 month: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
               });
               const liveVal =
                 accountTab === 'ars'
@@ -817,9 +1105,12 @@ export const TripView: React.FC<TripViewProps> = ({
                   : getExpenseLiveBrl(e, liveUsdBrlEffective);
               const origSnapshot = accountTab === 'ars' ? e.ars : e.brl;
               const delta = e.usdLocked ? liveVal - origSnapshot : 0;
+              const showUsdLocked =
+                Boolean(e.usdLocked && e.usdLocked > 0 && e.originalCurrency !== 'USD');
+              const payerLabel = e.paidBy === 'partner' ? participants[1] : null;
 
               return (
-                <li key={e.id} className="flex items-center justify-between gap-3 py-3">
+                <li key={e.id} className="flex items-center justify-between gap-2.5 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
@@ -833,11 +1124,13 @@ export const TripView: React.FC<TripViewProps> = ({
                       </p>
                       <p className="truncate text-[11px] text-[var(--text-muted)] tabular-nums">
                         {formatOriginalAmount(e.originalAmount, e.originalCurrency)}
-                        {e.usdLocked ? ` • US$ ${formatUsd(e.usdLocked)}` : ''} • {dateStr}
+                        {showUsdLocked && e.usdLocked ? ` • US$ ${formatUsd(e.usdLocked)}` : ''}
+                        {!e.usdLocked && e.methodLabel ? ` • ${e.methodLabel}` : ''}
+                        {payerLabel ? ` • ${payerLabel}` : ''} • {dateStr}
                       </p>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <div className="text-right tabular-nums">
                       <p className="text-sm font-black text-[var(--text-primary)]">
                         {accountTab === 'ars'
@@ -858,8 +1151,8 @@ export const TripView: React.FC<TripViewProps> = ({
                             : `R$ ${formatBrl(delta)}`}
                         </p>
                       ) : (
-                        <p className="text-[10.5px] font-semibold text-[var(--text-muted)]">
-                          {e.usdLocked ? 'ao vivo' : 'fixo'}
+                        <p className="text-[10px] font-semibold text-[var(--text-muted)]">
+                          {e.usdLocked ? 'ao vivo' : 'Pix / fixo'}
                         </p>
                       )}
                     </div>
@@ -879,7 +1172,7 @@ export const TripView: React.FC<TripViewProps> = ({
         </div>
       )}
 
-      {/* Modal: Trocar ou criar viagem */}
+      {/* Modal: Gerenciar viagens + Participante + Backup JSON */}
       {isTripSwitcherOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
@@ -888,12 +1181,12 @@ export const TripView: React.FC<TripViewProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Gerenciar viagens"
+            aria-label="Gerenciar viagens e backup"
             onClick={(e) => e.stopPropagation()}
-            className="bank-surface max-h-[80dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+            className="bank-surface max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-base font-black">Minhas viagens</h3>
+              <h3 className="text-base font-black">Minhas viagens &amp; Backup</h3>
               <button
                 type="button"
                 onClick={() => setIsTripSwitcherOpen(false)}
@@ -925,6 +1218,7 @@ export const TripView: React.FC<TripViewProps> = ({
                         <span className="block text-sm font-extrabold">{t.name}</span>
                         <span className="block text-[11px] text-[var(--text-muted)]">
                           {t.expenses.length} {t.expenses.length === 1 ? 'gasto' : 'gastos'}
+                          {t.days ? ` • ${t.days} dias` : ''}
                         </span>
                       </div>
                       {isAct && <Check className="h-4 w-4 text-[var(--brand-primary)]" />}
@@ -944,8 +1238,12 @@ export const TripView: React.FC<TripViewProps> = ({
               })}
             </ul>
 
+            {/* Criar nova viagem */}
             <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
-              <label className="block text-xs font-bold text-[var(--text-secondary)]" htmlFor="new-trip-name">
+              <label
+                className="block text-xs font-bold text-[var(--text-secondary)]"
+                htmlFor="new-trip-name"
+              >
                 Criar nova viagem
               </label>
               <div className="mt-1.5 flex gap-2">
@@ -958,24 +1256,99 @@ export const TripView: React.FC<TripViewProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleCreateTripSubmit();
                   }}
-                  placeholder="Ex.: Rio Dez/26 ou Bariloche"
-                  className="bank-input flex-1 rounded-xl px-3 py-2.5 text-sm outline-none"
+                  placeholder="Ex.: Rio Dez/26"
+                  className="bank-input min-w-0 flex-1 rounded-xl px-3 py-2 text-sm outline-none"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={newTripDays}
+                  onChange={(e) => setNewTripDays(e.target.value)}
+                  placeholder="Dias"
+                  className="bank-input w-16 rounded-xl px-2 py-2 text-center text-sm outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleCreateTripSubmit}
                   disabled={!newTripName.trim()}
-                  className="rounded-xl bg-[#5664F5] px-4 text-xs font-extrabold text-white disabled:opacity-40"
+                  className="rounded-xl bg-[#5664F5] px-3.5 text-xs font-extrabold text-white disabled:opacity-40"
                 >
                   Criar
                 </button>
               </div>
             </div>
+
+            {/* Nome da 2ª pessoa para rachar gastos */}
+            <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+              <label
+                className="block text-xs font-bold text-[var(--text-secondary)]"
+                htmlFor="partner-name-input"
+              >
+                Rachar gastos com (opcional)
+              </label>
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  id="partner-name-input"
+                  type="text"
+                  maxLength={24}
+                  value={partnerNameInput}
+                  onChange={(e) => setPartnerNameInput(e.target.value)}
+                  placeholder="Ex.: David"
+                  className="bank-input flex-1 rounded-xl px-3 py-2 text-sm outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = partnerNameInput.trim() || 'Parceiro(a)';
+                    onUpdateTripMeta({ participants: [participants[0], clean] });
+                    setBackupFeedback(`Participante atualizado para "${clean}"`);
+                  }}
+                  className="rounded-xl bg-[var(--bg-subtle)] px-3.5 text-xs font-extrabold text-[var(--text-primary)]"
+                >
+                  Salvar
+                </button>
+              </div>
+            </div>
+
+            {/* Backup e Restauração JSON */}
+            <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+              <p className="text-xs font-bold text-[var(--text-secondary)]">
+                Backup de segurança (salve para não perder ao trocar de celular)
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadBackup}
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 text-xs font-extrabold text-[var(--text-primary)]"
+                >
+                  <Download className="h-4 w-4" /> Exportar JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 text-xs font-extrabold text-[var(--text-primary)]"
+                >
+                  <Upload className="h-4 w-4" /> Restaurar JSON
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportBackupFile}
+                  className="hidden"
+                />
+              </div>
+              {backupFeedback && (
+                <p className="mt-2 text-xs font-bold text-[var(--positive-text)]">
+                  {backupFeedback}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modal: Configurar Banco (ARS) ou Perfil de Câmbio (BRL) */}
+      {/* Modal: Configurar Banco (ARS) ou Perfil (BRL) */}
       {isAccountConfigOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
@@ -997,8 +1370,8 @@ export const TripView: React.FC<TripViewProps> = ({
                 </h3>
                 <p className="text-xs text-[var(--text-muted)]">
                   {accountTab === 'ars'
-                    ? 'A fatura em US$ será atualizada ao vivo pela venda do dólar desse banco'
-                    : 'Aplica o dólar comercial ao vivo + spread e IOF de 3,5% (Decreto 12.499/25)'}
+                    ? 'A fatura em US$ atualiza ao vivo pela venda do dólar desse banco'
+                    : 'Aplica dólar comercial ao vivo + spread e IOF de 3,5% (Decreto 12.499/25)'}
                 </p>
               </div>
               <button
@@ -1084,7 +1457,7 @@ export const TripView: React.FC<TripViewProps> = ({
         </div>
       )}
 
-      {/* Modal: Lançar novo gasto (em BRL, USD, EUR ou ARS) */}
+      {/* Modal: Lançar novo gasto (com moeda + quem pagou) */}
       {isAddOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm"
@@ -1095,7 +1468,7 @@ export const TripView: React.FC<TripViewProps> = ({
             aria-modal="true"
             aria-label="Lançar novo gasto"
             onClick={(e) => e.stopPropagation()}
-            className="bank-surface w-full max-w-lg rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+            className="bank-surface max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
             <div className="mb-3 flex items-center justify-between">
               <div>
@@ -1105,7 +1478,9 @@ export const TripView: React.FC<TripViewProps> = ({
                     : '🇧🇷 Novo gasto (Conta em Reais)'}
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Escolha a moeda da compra — convertemos para US$ na hora
+                  {addCurrency === (accountTab === 'ars' ? 'ARS' : 'BRL')
+                    ? `Gasto fixo direto em ${addCurrency}`
+                    : 'Converte para US$ na hora e atualiza ao vivo'}
                 </p>
               </div>
               <button
@@ -1118,7 +1493,6 @@ export const TripView: React.FC<TripViewProps> = ({
               </button>
             </div>
 
-            {/* Seletor de Moeda da Compra */}
             <div className="grid grid-cols-4 gap-1.5">
               {allowedCurrencies.map((cur) => (
                 <button
@@ -1160,12 +1534,15 @@ export const TripView: React.FC<TripViewProps> = ({
               className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-lg font-black outline-none"
             />
 
-            {/* Preview de conversão ao vivo */}
             {addPreview && (
               <div className="mt-2 rounded-xl bg-[var(--bg-subtle)] px-3 py-2 text-xs font-bold text-[var(--text-secondary)] tabular-nums">
                 {addPreview.usdLocked ? (
                   <>
-                    Trava <strong className="text-[var(--text-primary)]">US$ {formatUsd(addPreview.usdLocked)}</strong> na fatura → hoje dá{' '}
+                    Trava{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      US$ {formatUsd(addPreview.usdLocked)}
+                    </strong>{' '}
+                    na fatura → hoje dá{' '}
                     <strong className="text-[var(--text-primary)]">
                       {accountTab === 'ars'
                         ? `$ ${formatArs(addPreview.arsNow)}`
@@ -1198,6 +1575,34 @@ export const TripView: React.FC<TripViewProps> = ({
               placeholder="Ex.: Jantar, Uber, Hotel..."
               className="bank-input mt-1 w-full rounded-xl px-3 py-2.5 text-sm outline-none"
             />
+
+            {/* Quem pagou (rachar gastos) */}
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[var(--text-secondary)]">Pago por:</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'me', label: participants[0] },
+                    { id: 'partner', label: participants[1] },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setAddPaidBy(p.id)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                      addPaidBy === p.id
+                        ? accountTab === 'ars'
+                          ? 'bg-[#5664F5] text-white'
+                          : 'bg-emerald-600 text-white'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
               {EXPENSE_CATEGORIES.map((c) => (
