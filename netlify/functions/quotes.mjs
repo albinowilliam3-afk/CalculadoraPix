@@ -39,19 +39,52 @@ const NO_CACHE_HEADERS = {
   Pragma: 'no-cache',
 };
 
-const YAHOO_HEADERS = {
+const SIMPLE_UA_HEADERS = {
   Accept: 'application/json',
-  'User-Agent':
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  'User-Agent': 'Mozilla/5.0',
 };
 
-async function fetchYahooPair(symbol) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1m&range=1d`;
+async function fetchWisePair(targetCurrency) {
+  const url = `https://wise.com/rates/live?source=USD&target=${targetCurrency}`;
+  const res = await fetch(url, {
+    cache: 'no-store',
+    headers: SIMPLE_UA_HEADERS,
+    signal: AbortSignal.timeout(5000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Wise USD-${targetCurrency} HTTP ${res.status}`);
+  }
+
+  const json = await res.json();
+  const price = Number(json?.value);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error(`Wise USD-${targetCurrency} invalid value`);
+  }
+
+  const timeMs = Number(json?.time);
+  const timestamp =
+    Number.isFinite(timeMs) && timeMs > 1_000_000_000
+      ? String(Math.floor(timeMs / 1000))
+      : String(Math.floor(Date.now() / 1000));
+
+  return {
+    bid: String(price),
+    ask: String(price),
+    mid: String(price),
+    pctChange: '0',
+    timestamp,
+    source: 'wise',
+  };
+}
+
+async function fetchYahooPair(symbol, host = 'query2.finance.yahoo.com') {
+  const url = `https://${host}/v8/finance/chart/${symbol}?interval=1m&range=1d`;
 
   const res = await fetch(url, {
     cache: 'no-store',
-    headers: YAHOO_HEADERS,
-    signal: AbortSignal.timeout(5500),
+    headers: SIMPLE_UA_HEADERS,
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {
@@ -88,15 +121,36 @@ async function fetchYahooPair(symbol) {
 }
 
 async function handleSpotUsdBrlArs() {
-  const [brlRes, arsRes] = await Promise.allSettled([
-    fetchYahooPair('BRL=X'),
-    fetchYahooPair('ARS=X'),
+  // Nível 1 (Primário): Wise Live Mid-Market (tempo real, DYNAMIC, sem cache e sem 429)
+  const [wiseBrlRes, wiseArsRes] = await Promise.allSettled([
+    fetchWisePair('BRL'),
+    fetchWisePair('ARS'),
   ]);
 
-  let USDBRL = brlRes.status === 'fulfilled' ? brlRes.value : null;
-  let USDARS = arsRes.status === 'fulfilled' ? arsRes.value : null;
+  let USDBRL = wiseBrlRes.status === 'fulfilled' ? wiseBrlRes.value : null;
+  let USDARS = wiseArsRes.status === 'fulfilled' ? wiseArsRes.value : null;
 
-  // Se algum par falhou no Yahoo Finance, completa com AwesomeAPI (usando mid-market)
+  // Nível 2 (Backup em tempo real): Yahoo Finance em hosts separados (query2 / query1)
+  if (!USDBRL || !USDARS) {
+    const yahooCalls = [];
+    if (!USDBRL) {
+      yahooCalls.push(
+        fetchYahooPair('BRL=X', 'query2.finance.yahoo.com').then((v) => {
+          USDBRL = v;
+        })
+      );
+    }
+    if (!USDARS) {
+      yahooCalls.push(
+        fetchYahooPair('ARS=X', 'query1.finance.yahoo.com').then((v) => {
+          USDARS = v;
+        })
+      );
+    }
+    await Promise.allSettled(yahooCalls);
+  }
+
+  // Nível 3 (Fallback secundário): AwesomeAPI (usando mid-market)
   if (!USDBRL || !USDARS) {
     try {
       const awRes = await fetch(SOURCES.usdbrl.url, {
@@ -139,10 +193,7 @@ async function handleSpotUsdBrlArs() {
   }
 
   if (USDBRL || USDARS) {
-    const provider =
-      USDBRL?.source === 'yahoo' || USDARS?.source === 'yahoo'
-        ? 'yahoo'
-        : 'awesomeapi';
+    const provider = USDBRL?.source || USDARS?.source || 'awesomeapi';
     return {
       statusCode: 200,
       headers: {
@@ -159,7 +210,7 @@ async function handleSpotUsdBrlArs() {
     };
   }
 
-  // Último recurso: open.er-api.com (atualização diária)
+  // Nível 4 (Último recurso): open.er-api.com (atualização diária)
   try {
     const fbRes = await fetch(SOURCES.usdbrl.fallbackUrl, {
       cache: 'no-store',

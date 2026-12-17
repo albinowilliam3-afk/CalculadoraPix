@@ -564,13 +564,13 @@ async function fetchSpotRates(): Promise<{
     mid?: string;
     pctChange?: string;
     timestamp?: string | number;
-    source?: 'yahoo' | 'awesomeapi';
+    source?: 'wise' | 'yahoo' | 'awesomeapi';
   }
 
   const parsePair = (
     pair: RawSpotPair | undefined,
     minValid: number,
-    defaultSource: 'yahoo' | 'awesomeapi'
+    defaultSource: 'wise' | 'yahoo' | 'awesomeapi'
   ): SpotUsdBrlQuote | null => {
     if (!pair) return null;
     const midParsed = pair.mid ? Number.parseFloat(pair.mid) : NaN;
@@ -607,17 +607,22 @@ async function fetchSpotRates(): Promise<{
   };
 
   // Tentativa 1 (Prioritária): Proxy serverless /api/usdbrl
-  // Busca Yahoo Finance em tempo real (mid-market idêntico ao Google Finance) sem cache de 5 min
+  // Busca Wise Live Mid-Market (e Yahoo Finance em backup) em tempo real sem cache de 5–10 min
   try {
     const data = await fetchJsonStrict<{
-      provider?: 'yahoo' | 'awesomeapi';
+      provider?: 'wise' | 'yahoo' | 'awesomeapi';
       USDBRL?: RawSpotPair;
       USDARS?: RawSpotPair;
       rates?: { BRL?: number; ARS?: number };
       time_last_update_unix?: number;
     }>(withCacheBuster('/api/usdbrl'), 6000);
 
-    const defaultSource = data.provider === 'yahoo' ? 'yahoo' : 'awesomeapi';
+    const defaultSource: 'wise' | 'yahoo' | 'awesomeapi' =
+      data.provider === 'wise'
+        ? 'wise'
+        : data.provider === 'yahoo'
+          ? 'yahoo'
+          : 'awesomeapi';
 
     if (data.USDBRL && !spotUsdBrl) {
       spotUsdBrl = parsePair(data.USDBRL, 1, defaultSource);
