@@ -25,6 +25,13 @@
   status = 200
   force = true
 
+# Histórico de cotações Pix (query string repassada automaticamente)
+[[redirects]]
+  from = "/api/history"
+  to = "/.netlify/functions/history"
+  status = 200
+  force = true
+
 # Bloqueio do script HUD injetado pelo Netlify
 [[redirects]]
   from = "/.netlify/scripts/hud*"

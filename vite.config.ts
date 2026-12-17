@@ -2,9 +2,47 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import type { Connect, Plugin } from 'vite';
+
+/**
+ * Em dev/preview, `/api/usdbrl` executa a MESMA Netlify Function de produção
+ * (FX_IDC → Yahoo → Wise → AwesomeAPI), evitando diferenças entre local e deploy.
+ */
+function netlifySpotFxMiddleware(): Plugin {
+  const middleware: Connect.NextHandleFunction = async (_req, res) => {
+    try {
+      const fnUrl = new URL('./netlify/functions/quotes.mjs', import.meta.url).href;
+      const mod = await import(/* @vite-ignore */ fnUrl);
+      const result = await mod.handler({
+        httpMethod: 'GET',
+        queryStringParameters: { source: 'usdbrl' },
+      });
+      res.statusCode = result.statusCode;
+      for (const [key, value] of Object.entries(result.headers || {})) {
+        res.setHeader(key, String(value));
+      }
+      res.end(result.body);
+    } catch (err) {
+      res.statusCode = 502;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: String(err) }));
+    }
+  };
+
+  return {
+    name: 'pesopix-netlify-spot-fx',
+    configureServer(server) {
+      server.middlewares.use('/api/usdbrl', middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use('/api/usdbrl', middleware);
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
+    netlifySpotFxMiddleware(),
     react(),
     tailwindcss(),
     VitePWA({
@@ -97,6 +135,15 @@ export default defineConfig({
   ],
   server: {
     proxy: {
+      '/api/history': {
+        target: 'https://api.comparapix.ar',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/history/, '/api/history/sql'),
+        headers: {
+          Origin: 'https://comparapix.ar',
+          Referer: 'https://comparapix.ar/historico/',
+        },
+      },
       '/api/comparapix': {
         target: 'https://api.comparapix.ar',
         changeOrigin: true,
@@ -110,16 +157,20 @@ export default defineConfig({
         target: 'https://api.comparadolar.ar',
         changeOrigin: true,
         rewrite: () => '/usd',
-      },
-      '/api/usdbrl': {
-        target: 'https://economia.awesomeapi.com.br',
-        changeOrigin: true,
-        rewrite: () => '/json/last/USD-BRL,USD-ARS',
       },
     },
   },
   preview: {
     proxy: {
+      '/api/history': {
+        target: 'https://api.comparapix.ar',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/history/, '/api/history/sql'),
+        headers: {
+          Origin: 'https://comparapix.ar',
+          Referer: 'https://comparapix.ar/historico/',
+        },
+      },
       '/api/comparapix': {
         target: 'https://api.comparapix.ar',
         changeOrigin: true,
@@ -133,11 +184,6 @@ export default defineConfig({
         target: 'https://api.comparadolar.ar',
         changeOrigin: true,
         rewrite: () => '/usd',
-      },
-      '/api/usdbrl': {
-        target: 'https://economia.awesomeapi.com.br',
-        changeOrigin: true,
-        rewrite: () => '/json/last/USD-BRL,USD-ARS',
       },
     },
   },

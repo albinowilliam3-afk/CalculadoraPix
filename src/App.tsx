@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Calculator, DollarSign } from 'lucide-react';
+import { ArrowLeftRight, DollarSign, Plus } from 'lucide-react';
+import { APP_TABS, BottomNav, type AppTab } from './components/BottomNav';
 import { DavidWarningModal } from './components/DavidWarningModal';
+import { HistoryView } from './components/HistoryView';
 import { InstallAppDialog } from './components/InstallAppDialog';
 import { LiveHeader } from './components/LiveHeader';
+import { QuickCalculator } from './components/QuickCalculator';
 import { RankingTabs } from './components/RankingTabs';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SmartConverterHero } from './components/SmartConverterHero';
+import { TripView } from './components/TripView';
 import { WhereToBuyUsdSection } from './components/WhereToBuyUsdSection';
 import {
   CALIBRATED_FALLBACK_BUNDLE,
@@ -33,6 +37,13 @@ import {
   type ResolvedTheme,
   type ThemePreference,
 } from './lib/theme';
+import {
+  loadTrip,
+  newExpenseId,
+  saveTrip,
+  type TripExpense,
+  type TripState,
+} from './lib/trip';
 import type {
   CalculatorConfig,
   InputCurrencyMode,
@@ -42,8 +53,28 @@ import type {
 } from './types/finance';
 
 const USER_STATE_KEY = 'pesopix_user_state_v3';
+const ACTIVE_TAB_KEY = 'pesopix_active_tab_v1';
+const QUICK_METHOD_KEY = 'pesopix_quick_method_v1';
 const LIVE_POLL_INTERVAL_MS = 30_000;
 const HIGH_SPEND_MODAL_THRESHOLD_BRL = 400;
+
+function resolveInitialTab(): AppTab {
+  if (typeof window !== 'undefined') {
+    const hash = window.location.hash.replace(/^#/, '').toLowerCase();
+    if (hash === 'ranking' || hash === 'cotacoes') return 'quotes';
+    if (hash === 'calculadora') return 'quick';
+    if (hash === 'simulador' || hash === 'completa') return 'full';
+    if (hash === 'historico') return 'history';
+    if (hash === 'gastos') return 'trip';
+    try {
+      const saved = localStorage.getItem(ACTIVE_TAB_KEY) as AppTab | null;
+      if (saved && APP_TABS.some((t) => t.id === saved)) return saved;
+    } catch {
+      // ignore
+    }
+  }
+  return 'quick';
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -171,7 +202,16 @@ export const App: React.FC = () => {
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const isRefreshingRef = useRef<boolean>(false);
-  const [activeView, setActiveView] = useState<'calculator' | 'buy-usd'>('calculator');
+  const [activeTab, setActiveTab] = useState<AppTab>(resolveInitialTab);
+  const [quotesSubView, setQuotesSubView] = useState<'ranking' | 'buy-usd'>('ranking');
+  const [quickMethod, setQuickMethod] = useState<string>(() => {
+    try {
+      return localStorage.getItem(QUICK_METHOD_KEY) || 'card';
+    } catch {
+      return 'card';
+    }
+  });
+  const [trip, setTrip] = useState<TripState>(loadTrip);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isInstallOpen, setIsInstallOpen] = useState<boolean>(false);
   const [isDavidModalOpen, setIsDavidModalOpen] = useState<boolean>(false);
@@ -792,24 +832,90 @@ export const App: React.FC = () => {
     }
   };
 
-  const switchMainView = useCallback(
-    (nextView: 'calculator' | 'buy-usd') => {
-      if (nextView === activeView) return;
+  const switchTab = useCallback(
+    (nextTab: AppTab) => {
+      if (nextTab === activeTab) return;
+      try {
+        localStorage.setItem(ACTIVE_TAB_KEY, nextTab);
+      } catch {
+        // ignore
+      }
+      const tabMeta = APP_TABS.find((t) => t.id === nextTab);
+      if (tabMeta && typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `#${tabMeta.hash}`);
+      }
+      const apply = () => {
+        setActiveTab(nextTab);
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      };
       const docWithVT = document as Document & {
         startViewTransition?: (cb: () => void) => { finished: Promise<void> };
       };
       if (!docWithVT.startViewTransition) {
-        setActiveView(nextView);
+        apply();
         return;
       }
       docWithVT.startViewTransition(() => {
-        flushSync(() => {
-          setActiveView(nextView);
-        });
+        flushSync(apply);
       });
     },
-    [activeView]
+    [activeTab]
   );
+
+  const handleSelectQuickMethod = useCallback((method: string) => {
+    setQuickMethod(method);
+    try {
+      localStorage.setItem(QUICK_METHOD_KEY, method);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleSaveExpense = useCallback(
+    (expense: Omit<TripExpense, 'id' | 'createdAt'>) => {
+      setTrip((prev) => {
+        const next: TripState = {
+          ...prev,
+          expenses: [
+            { ...expense, id: newExpenseId(), createdAt: new Date().toISOString() },
+            ...prev.expenses,
+          ],
+        };
+        saveTrip(next);
+        return next;
+      });
+      showToast('🧾 Gasto salvo na aba Gastos!');
+    },
+    [showToast]
+  );
+
+  const handleDeleteExpense = useCallback((id: string) => {
+    setTrip((prev) => {
+      const next: TripState = {
+        ...prev,
+        expenses: prev.expenses.filter((e) => e.id !== id),
+      };
+      saveTrip(next);
+      return next;
+    });
+  }, []);
+
+  const handleClearTrip = useCallback(() => {
+    setTrip((prev) => {
+      const next: TripState = { ...prev, expenses: [] };
+      saveTrip(next);
+      return next;
+    });
+    showToast('Gastos da viagem limpos.');
+  }, [showToast]);
+
+  const handleUpdateBudget = useCallback((budgetBrl: number | null) => {
+    setTrip((prev) => {
+      const next: TripState = { ...prev, budgetBrl };
+      saveTrip(next);
+      return next;
+    });
+  }, []);
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -841,199 +947,269 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 py-4 pb-safe">
-        {/* Navegação principal: Calculadora (Pix/Cartão/Moedas) vs Onde comprar Dólar */}
-        <nav
-          aria-label="Seções principais"
-          className="bank-surface grid grid-cols-2 gap-1.5 rounded-2xl p-1.5"
-        >
-          <button
-            type="button"
-            onClick={() => switchMainView('calculator')}
-            aria-current={activeView === 'calculator' ? 'page' : undefined}
-            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
-              activeView === 'calculator'
-                ? 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <Calculator className="h-4 w-4 shrink-0" />
-            <span className="truncate">Calculadora</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => switchMainView('buy-usd')}
-            aria-current={activeView === 'buy-usd' ? 'page' : undefined}
-            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
-              activeView === 'buy-usd'
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <DollarSign className="h-4 w-4 shrink-0" />
-            <span className="truncate">Comprar Dólar</span>
-          </button>
-        </nav>
-
-        {activeView === 'calculator' ? (
-          <>
-            <SmartConverterHero
-          paymentMode={paymentMode}
-          inputCurrency={inputCurrency}
-          converterDirection={converterDirection}
-          purchaseBrlInput={userState.purchaseBrlInput}
-          usdAmountInput={userState.usdAmountInput ?? ''}
-          eurAmountInput={userState.eurAmountInput ?? ''}
-          arsBudgetInput={userState.arsBudgetInput ?? ''}
-          arqRateInput={userState.arqRateInput}
-          isArqManual={userState.isArqManual}
-          cotacaoArqNumeric={cotacaoArqNumeric}
-          oficialBanks={market.oficialBanks}
-          pixProviders={market.pixProviders}
-          selectedBankSlug={userState.selectedBankSlug}
-          selectedPixSlug={selectedPixSlug}
-          manualOficialInput={userState.manualOficialInput}
-          activeOficialRate={activeOficialRate}
-          activeBankName={activeBankName}
-          activePixProvider={activePixProvider}
-          activePixRate={activePixRate}
-          activePixName={activePixName}
-          cardSpreadPct={userState.config.cardSpread * 100}
-          quotes={dualQuotes}
-          simulation={simulation}
-          reverseSimulation={reverseSimulation}
-          davidFeedback={davidFeedback}
-          onChangePaymentMode={(mode) =>
-            setUserState((prev) => ({
-              ...prev,
-              paymentMode: mode,
-              inputCurrency: mode === 'pix' ? 'BRL' : prev.inputCurrency,
-            }))
-          }
-          onChangeInputCurrency={(currency) =>
-            setUserState((prev) => ({
-              ...prev,
-              inputCurrency: currency,
-            }))
-          }
-          onChangeConverterDirection={(dir) =>
-            setUserState((prev) => ({
-              ...prev,
-              converterDirection: dir,
-            }))
-          }
-          onPurchaseBrlChange={handlePurchaseBrlChange}
-          onUsdAmountChange={handleUsdAmountChange}
-          onEurAmountChange={handleEurAmountChange}
-          onArsBudgetChange={handleArsBudgetChange}
-          onArqInputChange={(val) =>
-            setUserState((prev) => ({
-              ...prev,
-              arqRateInput: val,
-              isArqManual: true,
-            }))
-          }
-          onResetArqToLive={() => {
-            const galiciaProvider =
-              market.pixProviders.find((p) => p.slug === 'banco-galicia') ||
-              market.pixProviders[0];
-            const liveRate = galiciaProvider?.effectiveArsPerBrl ?? 295.885;
-            if (!liveRate) return;
-            setUserState((prev) => ({
-              ...prev,
-              selectedPixSlug: 'banco-galicia',
-              arqRateInput: formatArs(liveRate),
-              isArqManual: false,
-            }));
-            showToast(`Cotação Banco Galicia ao vivo restaurada: $${formatArs(liveRate)}`);
-          }}
-          onSelectBank={(slug) =>
-            setUserState((prev) => ({
-              ...prev,
-              selectedBankSlug: slug,
-            }))
-          }
-          onSelectPixProvider={(slug) => {
-            const chosen = market.pixProviders.find((p) => p.slug === slug);
-            setUserState((prev) => ({
-              ...prev,
-              selectedPixSlug: slug,
-              arqRateInput:
-                chosen?.effectiveArsPerBrl && chosen.effectiveArsPerBrl > 0
-                  ? formatArs(chosen.effectiveArsPerBrl)
-                  : prev.arqRateInput,
-              isArqManual: false,
-            }));
-          }}
-          onManualOficialChange={(val) =>
-            setUserState((prev) => ({
-              ...prev,
-              selectedBankSlug: 'manual',
-              manualOficialInput: val,
-            }))
-          }
-          onCycleInlinePhrase={() => setInlinePhraseSeed((s) => s + 1)}
-          onOpenHighSpendModal={() => {
-            setDavidModalVariant((v) => v + 1);
-            setIsDavidModalOpen(true);
-          }}
-        />
-
-        <RankingTabs
-          pixProviders={market.pixProviders}
-          usdProviders={market.usdProviders}
-          cardReferenceRate={dualQuotes.cardReferenceRate}
-          activeBankName={activeBankName}
-          activeOficialRate={activeOficialRate}
-          selectedBankSlug={userState.selectedBankSlug}
-          selectedPixSlug={selectedPixSlug}
-          onSelectPixRateForHero={(slug, rate, providerName) => {
-            setUserState((prev) => ({
-              ...prev,
-              paymentMode: 'pix',
-              selectedPixSlug: slug,
-              arqRateInput: formatArs(rate),
-              isArqManual: false,
-            }));
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-            showToast(`Modo Transferência Pix: ${providerName} ($${formatArs(rate)})`);
-          }}
-          onSelectOficialBank={(slug, bankName, ask) => {
-            setUserState((prev) => ({
-              ...prev,
-              paymentMode: 'card',
-              selectedBankSlug: slug,
-            }));
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-            showToast(
-              `Cartão atualizado: dólar ${bankName} ($${formatArs(ask, ask % 1 === 0 ? 0 : 2)})`
-            );
-          }}
-        />
-          </>
-        ) : (
-          <WhereToBuyUsdSection
-            oficialBanks={market.oficialBanks}
-            selectedBankSlug={userState.selectedBankSlug}
-            onSelectBankForCard={(slug, bankName, ask) => {
-              setUserState((prev) => ({
-                ...prev,
-                paymentMode: 'card',
-                selectedBankSlug: slug,
-              }));
-              switchMainView('calculator');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              showToast(
-                `Cartão atualizado: dólar ${bankName} ($${formatArs(ask, ask % 1 === 0 ? 0 : 2)})`
-              );
-            }}
+      <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 py-4 pb-28">
+        {activeTab === 'quick' && (
+          <QuickCalculator
+            pixProviders={market.pixProviders}
+            activeOficialRate={activeOficialRate}
+            activeBankName={activeBankName}
+            usdBrlBandeira={dualQuotes.usdBrlBandeira}
+            selectedMethod={quickMethod}
+            onSelectMethod={handleSelectQuickMethod}
+            onSaveExpense={handleSaveExpense}
           />
         )}
 
-        <footer className="pt-2 pb-4 text-center text-[11px] text-[var(--text-muted)] space-y-1">
+        {activeTab === 'quotes' && (
+          <>
+            <div
+              role="tablist"
+              aria-label="Tipo de cotação"
+              className="bank-surface grid grid-cols-2 gap-1.5 rounded-2xl p-1.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={quotesSubView === 'ranking'}
+                onClick={() => setQuotesSubView('ranking')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
+                  quotesSubView === 'ranking'
+                    ? 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <ArrowLeftRight className="h-4 w-4 shrink-0" />
+                <span className="truncate">Pix &amp; Dólar</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={quotesSubView === 'buy-usd'}
+                onClick={() => setQuotesSubView('buy-usd')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
+                  quotesSubView === 'buy-usd'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <DollarSign className="h-4 w-4 shrink-0" />
+                <span className="truncate">Comprar Dólar</span>
+              </button>
+            </div>
+
+            {quotesSubView === 'ranking' ? (
+              <RankingTabs
+                pixProviders={market.pixProviders}
+                usdProviders={market.usdProviders}
+                cardReferenceRate={dualQuotes.cardReferenceRate}
+                activeBankName={activeBankName}
+                activeOficialRate={activeOficialRate}
+                selectedBankSlug={userState.selectedBankSlug}
+                selectedPixSlug={selectedPixSlug}
+                onSelectPixRateForHero={(slug, rate, providerName) => {
+                  setUserState((prev) => ({
+                    ...prev,
+                    paymentMode: 'pix',
+                    selectedPixSlug: slug,
+                    arqRateInput: formatArs(rate),
+                    isArqManual: false,
+                  }));
+                  handleSelectQuickMethod(slug);
+                  switchTab('quick');
+                  showToast(`Calculadora atualizada: ${providerName} ($${formatArs(rate)})`);
+                }}
+                onSelectOficialBank={(slug, bankName, ask) => {
+                  setUserState((prev) => ({
+                    ...prev,
+                    paymentMode: 'card',
+                    selectedBankSlug: slug,
+                  }));
+                  handleSelectQuickMethod('card');
+                  switchTab('quick');
+                  showToast(
+                    `Cartão atualizado: dólar ${bankName} ($${formatArs(ask, ask % 1 === 0 ? 0 : 2)})`
+                  );
+                }}
+              />
+            ) : (
+              <WhereToBuyUsdSection
+                oficialBanks={market.oficialBanks}
+                selectedBankSlug={userState.selectedBankSlug}
+                onSelectBankForCard={(slug, bankName, ask) => {
+                  setUserState((prev) => ({
+                    ...prev,
+                    paymentMode: 'card',
+                    selectedBankSlug: slug,
+                  }));
+                  handleSelectQuickMethod('card');
+                  switchTab('quick');
+                  showToast(
+                    `Cartão atualizado: dólar ${bankName} ($${formatArs(ask, ask % 1 === 0 ? 0 : 2)})`
+                  );
+                }}
+              />
+            )}
+          </>
+        )}
+
+        {activeTab === 'full' && (
+          <>
+            <SmartConverterHero
+              paymentMode={paymentMode}
+              inputCurrency={inputCurrency}
+              converterDirection={converterDirection}
+              purchaseBrlInput={userState.purchaseBrlInput}
+              usdAmountInput={userState.usdAmountInput ?? ''}
+              eurAmountInput={userState.eurAmountInput ?? ''}
+              arsBudgetInput={userState.arsBudgetInput ?? ''}
+              arqRateInput={userState.arqRateInput}
+              isArqManual={userState.isArqManual}
+              cotacaoArqNumeric={cotacaoArqNumeric}
+              oficialBanks={market.oficialBanks}
+              pixProviders={market.pixProviders}
+              selectedBankSlug={userState.selectedBankSlug}
+              selectedPixSlug={selectedPixSlug}
+              manualOficialInput={userState.manualOficialInput}
+              activeOficialRate={activeOficialRate}
+              activeBankName={activeBankName}
+              activePixProvider={activePixProvider}
+              activePixRate={activePixRate}
+              activePixName={activePixName}
+              cardSpreadPct={userState.config.cardSpread * 100}
+              quotes={dualQuotes}
+              simulation={simulation}
+              reverseSimulation={reverseSimulation}
+              davidFeedback={davidFeedback}
+              onChangePaymentMode={(mode) =>
+                setUserState((prev) => ({
+                  ...prev,
+                  paymentMode: mode,
+                  inputCurrency: mode === 'pix' ? 'BRL' : prev.inputCurrency,
+                }))
+              }
+              onChangeInputCurrency={(currency) =>
+                setUserState((prev) => ({
+                  ...prev,
+                  inputCurrency: currency,
+                }))
+              }
+              onChangeConverterDirection={(dir) =>
+                setUserState((prev) => ({
+                  ...prev,
+                  converterDirection: dir,
+                }))
+              }
+              onPurchaseBrlChange={handlePurchaseBrlChange}
+              onUsdAmountChange={handleUsdAmountChange}
+              onEurAmountChange={handleEurAmountChange}
+              onArsBudgetChange={handleArsBudgetChange}
+              onArqInputChange={(val) =>
+                setUserState((prev) => ({
+                  ...prev,
+                  arqRateInput: val,
+                  isArqManual: true,
+                }))
+              }
+              onResetArqToLive={() => {
+                const galiciaProvider =
+                  market.pixProviders.find((p) => p.slug === 'banco-galicia') ||
+                  market.pixProviders[0];
+                const liveRate = galiciaProvider?.effectiveArsPerBrl ?? 295.885;
+                if (!liveRate) return;
+                setUserState((prev) => ({
+                  ...prev,
+                  selectedPixSlug: 'banco-galicia',
+                  arqRateInput: formatArs(liveRate),
+                  isArqManual: false,
+                }));
+                showToast(`Cotação Banco Galicia ao vivo restaurada: $${formatArs(liveRate)}`);
+              }}
+              onSelectBank={(slug) =>
+                setUserState((prev) => ({
+                  ...prev,
+                  selectedBankSlug: slug,
+                }))
+              }
+              onSelectPixProvider={(slug) => {
+                const chosen = market.pixProviders.find((p) => p.slug === slug);
+                setUserState((prev) => ({
+                  ...prev,
+                  selectedPixSlug: slug,
+                  arqRateInput:
+                    chosen?.effectiveArsPerBrl && chosen.effectiveArsPerBrl > 0
+                      ? formatArs(chosen.effectiveArsPerBrl)
+                      : prev.arqRateInput,
+                  isArqManual: false,
+                }));
+              }}
+              onManualOficialChange={(val) =>
+                setUserState((prev) => ({
+                  ...prev,
+                  selectedBankSlug: 'manual',
+                  manualOficialInput: val,
+                }))
+              }
+              onCycleInlinePhrase={() => setInlinePhraseSeed((s) => s + 1)}
+              onOpenHighSpendModal={() => {
+                setDavidModalVariant((v) => v + 1);
+                setIsDavidModalOpen(true);
+              }}
+            />
+
+            {/* Atalho para salvar a simulação atual nos Gastos da viagem */}
+            {effectiveBrlForAlerts > 0 && modalTotalArs > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleSaveExpense({
+                    description: '',
+                    category: 'compras',
+                    brl: effectiveBrlForAlerts,
+                    ars: modalTotalArs,
+                    usd: modalDolaresFatura || null,
+                    methodKind: paymentMode,
+                    methodLabel:
+                      paymentMode === 'pix' ? activePixName : `Cartão • ${activeBankName}`,
+                    rate:
+                      effectiveBrlForAlerts > 0
+                        ? modalTotalArs / effectiveBrlForAlerts
+                        : activePixRate,
+                    cardArsEquivalent:
+                      paymentMode === 'pix' ? simulation.custoTotalCartaoArs || null : modalTotalArs,
+                  })
+                }
+                className="bank-surface flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold text-[var(--brand-primary)] transition active:scale-[0.99]"
+              >
+                <Plus className="h-4 w-4" />
+                Salvar esta compra nos Gastos da viagem
+              </button>
+            )}
+          </>
+        )}
+
+        {activeTab === 'history' && <HistoryView pixProviders={market.pixProviders} />}
+
+        {activeTab === 'trip' && (
+          <TripView
+            trip={trip}
+            defaultRateArsPerBrl={
+              paymentMode === 'pix' ? activePixRate : dualQuotes.metodoBCotacaoContinua
+            }
+            defaultMethodLabel={
+              paymentMode === 'pix' ? activePixName : `Cartão • ${activeBankName}`
+            }
+            defaultMethodKind={paymentMode}
+            onAddExpense={handleSaveExpense}
+            onDeleteExpense={handleDeleteExpense}
+            onClearAll={handleClearTrip}
+            onUpdateBudget={handleUpdateBudget}
+            onOpenQuickCalc={() => switchTab('quick')}
+          />
+        )}
+
+        <footer className="pt-2 pb-2 text-center text-[11px] text-[var(--text-muted)] space-y-1">
           <p>
-            Cotações atualizadas automaticamente a cada 25s via{' '}
+            Cotações atualizadas automaticamente a cada 30s via{' '}
             <a
               href="https://comparapix.ar"
               target="_blank"
@@ -1057,6 +1233,8 @@ export const App: React.FC = () => {
           </p>
         </footer>
       </main>
+
+      <BottomNav active={activeTab} tripCount={trip.expenses.length} onChange={switchTab} />
 
       <DavidWarningModal
         isOpen={isDavidModalOpen}
