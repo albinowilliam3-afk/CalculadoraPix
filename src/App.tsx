@@ -114,7 +114,7 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
   const defaultBank = resolveDefaultBankSlug(initialBundle);
   const galiciaRate =
     initialBundle.pixProviders.find((p) => p.slug === 'banco-galicia')
-      ?.effectiveArsPerBrl ?? 295.885;
+      ?.effectiveArsPerBrl ?? 306.34;
 
   try {
     const raw = localStorage.getItem(USER_STATE_KEY);
@@ -132,7 +132,8 @@ function loadInitialUserState(initialBundle: LiveMarketBundle): PersistedUserSta
       const isLegacyDefaultPix =
         !parsed.selectedPixSlug ||
         parsed.selectedPixSlug === 'arq' ||
-        parsed.selectedPixSlug === 'banco-credicoop';
+        parsed.selectedPixSlug === 'banco-credicoop' ||
+        parsed.selectedPixSlug === 'real-cocos';
 
       const resolvedPixSlug = isLegacyDefaultPix
         ? config.defaultPixSlug || 'banco-galicia'
@@ -229,7 +230,7 @@ export const App: React.FC = () => {
   const [quickMethod, setQuickMethod] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(QUICK_METHOD_KEY);
-      if (saved) return saved;
+      if (saved && saved !== 'real-cocos' && !saved.startsWith('real-')) return saved;
     } catch {
       // ignore
     }
@@ -457,7 +458,7 @@ export const App: React.FC = () => {
     if (userState.selectedBankSlug === 'manual') {
       const manualVal = parseFlexibleDecimal(userState.manualOficialInput);
       return {
-        activeOficialRate: manualVal > 0 ? manualVal : 1553,
+        activeOficialRate: manualVal > 0 ? manualVal : 1650,
         activeBankName: 'Manual',
       };
     }
@@ -475,7 +476,7 @@ export const App: React.FC = () => {
     }
 
     return {
-      activeOficialRate: 1553,
+      activeOficialRate: 1650,
       activeBankName: 'Ualá',
     };
   }, [
@@ -491,10 +492,11 @@ export const App: React.FC = () => {
   );
 
   const { activePixProvider, activePixRate, activePixName } = useMemo(() => {
+    const realPix = filterRealPixProviders(market.pixProviders);
     const foundPix =
-      market.pixProviders.find((p) => p.slug === selectedPixSlug) ||
-      market.pixProviders.find((p) => p.slug === 'banco-galicia') ||
-      market.pixProviders[0] ||
+      realPix.find((p) => p.slug === selectedPixSlug) ||
+      realPix.find((p) => p.slug === 'banco-galicia') ||
+      realPix[0] ||
       null;
 
     if (userState.isArqManual) {
@@ -503,7 +505,7 @@ export const App: React.FC = () => {
         activePixRate:
           cotacaoArqNumeric > 0
             ? cotacaoArqNumeric
-            : (foundPix?.effectiveArsPerBrl ?? 295.885),
+            : (foundPix?.effectiveArsPerBrl ?? 306.34),
         activePixName: foundPix ? foundPix.prettyName : 'Pix',
       };
     }
@@ -516,15 +518,14 @@ export const App: React.FC = () => {
       };
     }
 
-    const defaultGalicia = market.pixProviders.find((p) => p.slug === 'banco-galicia');
+    const defaultGalicia = realPix.find((p) => p.slug === 'banco-galicia');
     return {
       activePixProvider: defaultGalicia || null,
-      activePixRate: defaultGalicia?.effectiveArsPerBrl ?? 295.885,
+      activePixRate: defaultGalicia?.effectiveArsPerBrl ?? 306.34,
       activePixName: defaultGalicia?.prettyName ?? 'Banco Galicia',
     };
   }, [
     cotacaoArqNumeric,
-    market.arqLiveRate,
     market.pixProviders,
     selectedPixSlug,
     userState.isArqManual,
@@ -550,6 +551,11 @@ export const App: React.FC = () => {
     [userState.arsBudgetInput]
   );
 
+  const liveEurToUsd =
+    market.spotEurUsd?.bid && market.spotEurUsd.bid > 0.5
+      ? market.spotEurUsd.bid
+      : EMPIRICAL_EUR_TO_USD_CARD_RATE;
+
   const dualQuotes = useMemo(
     () =>
       calculateDualCardQuotes({
@@ -557,8 +563,15 @@ export const App: React.FC = () => {
         dolarOficial: activeOficialRate,
         liveSpotUsdBrl: market.spotUsdBrl.bid,
         config: userState.config,
+        arqReferenceRate: market.arqLiveRate,
       }),
-    [activeOficialRate, activePixRate, market.spotUsdBrl.bid, userState.config]
+    [
+      activeOficialRate,
+      activePixRate,
+      market.arqLiveRate,
+      market.spotUsdBrl.bid,
+      userState.config,
+    ]
   );
 
   const simulation = useMemo(
@@ -587,12 +600,14 @@ export const App: React.FC = () => {
         usdBrlBandeira: dualQuotes.usdBrlBandeira,
         usdBrlComercialSpot: dualQuotes.usdBrlComercialSpot,
         cotacaoPix: activePixRate,
+        eurToUsdRate: liveEurToUsd,
       }),
     [
       activeOficialRate,
       activePixRate,
       dualQuotes.usdBrlBandeira,
       dualQuotes.usdBrlComercialSpot,
+      liveEurToUsd,
       valorArsNumeric,
     ]
   );
@@ -607,17 +622,14 @@ export const App: React.FC = () => {
       return valorUsdNumeric * dualQuotes.usdBrlComercialSpot;
     }
     if (inputCurrency === 'EUR') {
-      return (
-        valorEurNumeric *
-        EMPIRICAL_EUR_TO_USD_CARD_RATE *
-        dualQuotes.usdBrlComercialSpot
-      );
+      return valorEurNumeric * liveEurToUsd * dualQuotes.usdBrlComercialSpot;
     }
     return valorBrlNumeric;
   }, [
     dualQuotes.usdBrlComercialSpot,
     inputCurrency,
     isReverseMode,
+    liveEurToUsd,
     paymentMode,
     reverseSimulation.cardBrl,
     reverseSimulation.pixBrl,
@@ -634,12 +646,13 @@ export const App: React.FC = () => {
       return roundUp2Decimals(valorUsdNumeric);
     }
     if (inputCurrency === 'EUR') {
-      return roundUp2Decimals(valorEurNumeric * EMPIRICAL_EUR_TO_USD_CARD_RATE);
+      return roundUp2Decimals(valorEurNumeric * liveEurToUsd);
     }
     return simulation.dolaresFatura;
   }, [
     inputCurrency,
     isReverseMode,
+    liveEurToUsd,
     reverseSimulation.cardUsd,
     simulation.dolaresFatura,
     valorEurNumeric,
@@ -841,8 +854,7 @@ export const App: React.FC = () => {
     }));
 
     const numericEur = parseFlexibleDecimal(formatted);
-    const equivBrl =
-      numericEur * EMPIRICAL_EUR_TO_USD_CARD_RATE * dualQuotes.usdBrlComercialSpot;
+    const equivBrl = numericEur * liveEurToUsd * dualQuotes.usdBrlComercialSpot;
     if (
       isInstantPreset &&
       userState.config.davidGuardEnabled &&
@@ -1162,10 +1174,6 @@ export const App: React.FC = () => {
 
   const activeTabLabel =
     APP_TABS.find((t) => t.id === activeTab)?.label || 'Calculadora';
-  const liveEurToUsd =
-    market.spotEurUsd?.bid && market.spotEurUsd.bid > 0.5
-      ? market.spotEurUsd.bid
-      : EMPIRICAL_EUR_TO_USD_CARD_RATE;
   const realPixList = useMemo(
     () => filterRealPixProviders(market.pixProviders),
     [market.pixProviders]
@@ -1387,7 +1395,7 @@ export const App: React.FC = () => {
                 const galiciaProvider =
                   market.pixProviders.find((p) => p.slug === 'banco-galicia') ||
                   market.pixProviders[0];
-                const liveRate = galiciaProvider?.effectiveArsPerBrl ?? 295.885;
+                const liveRate = galiciaProvider?.effectiveArsPerBrl ?? 306.34;
                 if (!liveRate) return;
                 setUserState((prev) => ({
                   ...prev,

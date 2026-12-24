@@ -87,12 +87,17 @@ test('normalizeComparaDolar filters out stale quotes like frozen Supervielle at 
   assert.ok(credicoop, 'Banco Credicoop should be present');
   assert.equal(credicoop.ask, 1655);
 
-  // Banco Galicia must be dynamically pegged to live BNA (~1649.7), NOT frozen at 1555
+  // Banco Galicia must be dynamically pegged 1:1 to live BNA (1655), NOT frozen at 1555
   const galicia = oficialBanks.find((b) => b.slug === 'banco-galicia');
   assert.ok(galicia, 'Banco Galicia should be present');
-  assert.ok(galicia.ask !== null && galicia.ask > 1640 && galicia.ask < 1660);
+  assert.equal(galicia.ask, 1655);
 
-  // Ranking should start with Brubank (1645), not frozen quotes
+  // Brubank Ultra should be clearly labeled
+  const brubank = oficialBanks.find((b) => b.slug === 'brubank-ultra');
+  assert.ok(brubank);
+  assert.equal(brubank.prettyName, 'Brubank Ultra');
+
+  // Ranking should start with Brubank Ultra (1645), not frozen quotes
   assert.equal(oficialBanks[0].slug, 'brubank-ultra');
   assert.ok(usdProviders.length >= oficialBanks.length);
 });
@@ -209,8 +214,49 @@ test('normalizeComparaPix excludes stale entries and uses live official ask for 
 
   const galiciaPix = parsed.providers.find((p) => p.slug === 'banco-galicia');
   assert.ok(galiciaPix && galiciaPix.effectiveArsPerBrl);
-  // 0.1785 * 1649.7 = ~294.47 (uses live pegged Galicia ask, not 1555)
-  assert.ok(galiciaPix.effectiveArsPerBrl > 290 && galiciaPix.effectiveArsPerBrl < 300);
+  // 0.1785 * 1655 = 295.4175 (uses live pegged Galicia ask 1:1 with BNA)
+  assert.ok(Math.abs(galiciaPix.effectiveArsPerBrl - 295.4175) < 0.001);
+  assert.equal(galiciaPix.estimationBasis, 'MODO');
+});
+
+test('normalizeComparaPix uses live MODO BRLUSD for Banco Galicia even inside 0.185-0.195 range', () => {
+  const { usdProviders } = normalizeComparaDolar(
+    [
+      {
+        slug: 'banco-nacion',
+        name: 'banco-nacion',
+        prettyName: 'Banco Nación',
+        bid: 1605,
+        ask: 1655,
+        usdType: 'Oficial',
+        stale: false,
+        lastSeenAt: '2026-12-14T13:55:00.000Z',
+      },
+    ],
+    NOW_MS
+  );
+
+  const parsed = normalizeComparaPix(
+    {
+      'banco-galicia': {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLUSD', buy: 0.1852 }],
+      },
+    },
+    usdProviders,
+    1645,
+    1750,
+    NOW_MS
+  );
+
+  const galiciaPix = parsed.providers.find((p) => p.slug === 'banco-galicia');
+  assert.ok(galiciaPix && galiciaPix.effectiveArsPerBrl);
+  // Must NOT clamp 0.1852 to legacy 0.1902797 (which produced ~313.90)
+  // 0.1852 * 1655 = 306.506
+  assert.equal(galiciaPix.effectiveArsPerBrl, 306.506);
+  assert.equal(galiciaPix.estimationBasis, 'MODO');
 });
 
 test('filterRealPixProviders excludes Argentine banks without real Pix (Macro, Santander, etc.)', () => {
@@ -262,6 +308,18 @@ test('filterRealPixProviders excludes Argentine banks without real Pix (Macro, S
         updatedAt: '2026-12-14T13:59:00.000Z',
         quotes: [{ symbol: 'BRLUSD', buy: 0.1782 }],
       },
+      'real-cocos': {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLARS', buy: 294.77 }],
+      },
+      cocos: {
+        isPix: true,
+        stale: false,
+        updatedAt: '2026-12-14T13:59:00.000Z',
+        quotes: [{ symbol: 'BRLARS', buy: 312.12 }],
+      },
       buepp: {
         isPix: true,
         stale: false,
@@ -276,6 +334,8 @@ test('filterRealPixProviders excludes Argentine banks without real Pix (Macro, S
   );
 
   const realPix = filterRealPixProviders(parsed.providers);
+  assert.equal(realPix.some((p) => p.slug === 'real-cocos'), false);
+  assert.equal(realPix.some((p) => p.slug === 'cocos'), true);
   assert.equal(realPix.some((p) => p.slug === 'banco-macro'), false);
   assert.equal(realPix.some((p) => p.slug === 'banco-santander'), false);
   assert.equal(realPix.some((p) => p.slug === 'buepp'), false);

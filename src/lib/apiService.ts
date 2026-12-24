@@ -7,7 +7,7 @@ import type {
   UsdProviderQuote,
 } from '../types/finance';
 
-const MARKET_CACHE_KEY = 'pesopix_market_cache_v7';
+const MARKET_CACHE_KEY = 'pesopix_market_cache_v8';
 const MAX_QUOTE_AGE_MS = 5 * 24 * 60 * 60 * 1000; // 5 dias (suporta feriadões, descarta feeds congelados)
 
 function isTimestampFresh(iso: string | null | undefined, nowMs: number): boolean {
@@ -162,15 +162,18 @@ function isArgentineBankSlug(slug: string): boolean {
 
 /**
  * Filtra apenas carteiras/apps que realmente oferecem pagamento/transferência via Pix
- * (mais Banco Galicia MODO e Banco Credicoop). Remove bancos tradicionais argentinos
- * (ex: Banco Macro, Santander, Patagonia, Hipotecario, Ciudad, Supervielle, ICBC, Buepp)
- * que aparecem no agregador apenas como estimativa de câmbio Oficial CBU e NÃO fazem envio Pix.
+ * (mais Banco Galicia via MODO e Banco Credicoop). Remove:
+ * - entradas que são cartão (ex: `real-cocos`, que é pagamento NFC com cartão Cocos, não Pix);
+ * - bancos tradicionais argentinos que aparecem no agregador apenas como estimativa CBU.
  */
 export function filterRealPixProviders(
   providers: PixProviderNormalized[]
 ): PixProviderNormalized[] {
   return providers.filter((p) => {
-    if (p.slug === 'banco-galicia' || p.slug === 'banco-credicoop') {
+    if (p.slug === 'real-cocos' || p.slug.startsWith('real-')) {
+      return false;
+    }
+    if (p.slug === 'banco-galicia' || p.slug === 'modo' || p.slug === 'banco-credicoop') {
       return true;
     }
     if (p.estimationBasis === 'Oficial CBU' || isArgentineBankSlug(p.slug)) {
@@ -248,13 +251,11 @@ export function normalizeComparaPix(
     if (effectiveArsPerBrl === null && usdPerBrl !== null) {
       isEstimatedArs = true;
       if (slug === 'banco-galicia' || slug === 'modo') {
+        // Via plataforma MODO no App Galicia:
+        // 1) MODO converte BRL -> USD usando a taxa BRLUSD ao vivo da rede MODO (ex: ~0.1851)
+        // 2) Ao pagar com Pesos, o Galicia converte esses USD internamente pelo Dólar Oficial venda do banco
         const galiciaAsk = usdAskBySlug.get('banco-galicia') || defaultOficialAsk;
-        // Taxa real de conversão BRL->USD no ecossistema MODO/Galicia (~0.19028 USD por R$ 1)
-        const preciseUsdPerBrl =
-          usdPerBrl && usdPerBrl >= 0.185 && usdPerBrl <= 0.195
-            ? 0.1902797
-            : (usdPerBrl || 0.1902797);
-        effectiveArsPerBrl = Math.round(preciseUsdPerBrl * galiciaAsk * 1000) / 1000;
+        effectiveArsPerBrl = Math.round(usdPerBrl * galiciaAsk * 1000) / 1000;
         estimationBasis = 'MODO';
       } else if (isArgentineBankSlug(slug)) {
         const bankSpecificAsk = usdAskBySlug.get(slug) || defaultOficialAsk;
@@ -468,7 +469,10 @@ export function normalizeComparaDolar(
     .map((item) => ({
       slug: item.slug,
       name: item.name,
-      prettyName: item.prettyName || item.name,
+      prettyName:
+        item.slug === 'brubank-ultra'
+          ? 'Brubank Ultra'
+          : item.prettyName || item.name,
       bid: typeof item.bid === 'number' ? item.bid : null,
       ask: item.ask,
       logoUrl:
@@ -484,8 +488,8 @@ export function normalizeComparaDolar(
     }))
     .sort((a, b) => (a.ask ?? Infinity) - (b.ask ?? Infinity));
 
-  // Cotações dinâmicas do Banco Galicia e Banco Credicoop atreladas em tempo real ao Banco Nación (BNA)
-  // caso o agregador não os retorne diretamente, evitando valores congelados no ranking oficial.
+  // Cotações dinâmicas do Banco Galicia e Banco Credicoop atreladas 1:1 ao Banco Nación (BNA)
+  // caso o agregador não os retorne diretamente (bancos privados sem API aberta de dólar oficial).
   const bnaProvider = usdProviders.find((p) => p.slug === 'banco-nacion');
   const liveOficialMedian = computeMedian(
     usdProviders
@@ -494,10 +498,10 @@ export function normalizeComparaDolar(
   );
   const bnaAsk = bnaProvider?.ask || liveOficialMedian || 1655;
   const bnaBid = bnaProvider?.bid || Math.round(bnaAsk * 0.97);
-  const galiciaAsk = Math.round(bnaAsk * (1555 / 1560) * 10) / 10;
-  const galiciaBid = Math.round(bnaBid * (1515 / 1510) * 10) / 10;
+  const galiciaAsk = bnaAsk;
+  const galiciaBid = bnaBid;
   const credicoopAsk = bnaAsk;
-  const credicoopBid = Math.round(bnaBid * (1515 / 1510) * 10) / 10;
+  const credicoopBid = bnaBid;
   const refLastSeenAt = bnaProvider?.lastSeenAt || new Date(nowMs).toISOString();
 
   // Assegura que o Banco Credicoop e Banco Galicia estejam presentes na cotação oficial com valor atualizado
@@ -638,7 +642,7 @@ async function fetchSpotRates(): Promise<{
       USDBRL?: RawSpotPair;
       USDARS?: RawSpotPair;
       EURUSD?: RawSpotPair;
-      rates?: { BRL?: number; ARS?: number };
+      rates?: { BRL?: number; ARS?: number; EUR?: number };
       time_last_update_unix?: number;
     }>(withCacheBuster('/api/usdbrl'), 6000);
 
@@ -683,7 +687,18 @@ async function fetchSpotRates(): Promise<{
       };
     }
 
-    if (spotUsdBrl && spotUsdArs) {
+    if (data.rates?.EUR && !spotEurUsd && data.rates.EUR > 0.4 && data.rates.EUR < 2) {
+      const eurUsd = 1 / data.rates.EUR;
+      spotEurUsd = {
+        bid: eurUsd,
+        ask: eurUsd,
+        pctChange: 0,
+        updatedAt: parseUnixTimestampIso(data.time_last_update_unix),
+        source: 'er-api',
+      };
+    }
+
+    if (spotUsdBrl && spotUsdArs && spotEurUsd) {
       return { spotUsdBrl, spotUsdArs, spotEurUsd };
     }
   } catch {
@@ -695,7 +710,8 @@ async function fetchSpotRates(): Promise<{
     const data = await fetchJsonStrict<{
       USDBRL?: RawSpotPair;
       USDARS?: RawSpotPair;
-    }>('https://economia.awesomeapi.com.br/json/last/USD-BRL,USD-ARS', 5500);
+      EURUSD?: RawSpotPair;
+    }>('https://economia.awesomeapi.com.br/json/last/USD-BRL,USD-ARS,EUR-USD', 5500);
 
     if (data.USDBRL && !spotUsdBrl) {
       spotUsdBrl = parsePair(data.USDBRL, 1, 'awesomeapi');
@@ -705,7 +721,11 @@ async function fetchSpotRates(): Promise<{
       spotUsdArs = parsePair(data.USDARS, 100, 'awesomeapi');
     }
 
-    if (spotUsdBrl && spotUsdArs) {
+    if (data.EURUSD && !spotEurUsd) {
+      spotEurUsd = parsePair(data.EURUSD, 0.5, 'awesomeapi');
+    }
+
+    if (spotUsdBrl && spotUsdArs && spotEurUsd) {
       return { spotUsdBrl, spotUsdArs, spotEurUsd };
     }
   } catch {
@@ -715,7 +735,7 @@ async function fetchSpotRates(): Promise<{
   // Tentativa 3 (Último recurso): Open ExchangeRate API pública (atualização diária)
   try {
     const er = await fetchJsonStrict<{
-      rates?: { BRL?: number; ARS?: number };
+      rates?: { BRL?: number; ARS?: number; EUR?: number };
       time_last_update_unix?: number;
     }>('https://open.er-api.com/v6/latest/USD', 5500);
     if (er.rates?.BRL && !spotUsdBrl && er.rates.BRL > 1) {
@@ -736,6 +756,16 @@ async function fetchSpotRates(): Promise<{
         source: 'er-api',
       };
     }
+    if (er.rates?.EUR && !spotEurUsd && er.rates.EUR > 0.4 && er.rates.EUR < 2) {
+      const eurUsd = 1 / er.rates.EUR;
+      spotEurUsd = {
+        bid: eurUsd,
+        ask: eurUsd,
+        pctChange: 0,
+        updatedAt: parseUnixTimestampIso(er.time_last_update_unix),
+        source: 'er-api',
+      };
+    }
   } catch {
     // Será preenchido pelos fallbacks
   }
@@ -746,7 +776,8 @@ async function fetchSpotRates(): Promise<{
 async function fetchPixProvidersWithFallbacks(
   usdProviders: UsdProviderQuote[],
   defaultOficialAsk: number,
-  defaultCriptoAsk: number
+  defaultCriptoAsk: number,
+  liveSpotUsdBrl?: number | null
 ): Promise<{
   providers: PixProviderNormalized[];
   arqLiveRate: number | null;
@@ -833,17 +864,34 @@ async function fetchPixProvidersWithFallbacks(
   const finalProviders = [...result.providers];
   const galiciaItem = usdProviders.find((p) => p.slug === 'banco-galicia');
   const bnaItem = usdProviders.find((p) => p.slug === 'banco-nacion');
-  const galiciaAsk =
-    galiciaItem?.ask ||
-    (bnaItem?.ask ? Math.round(bnaItem.ask * (1555 / 1560) * 10) / 10 : defaultOficialAsk);
-  const galiciaPixRate = Math.round(0.1785 * galiciaAsk * 1000) / 1000;
+  const galiciaAsk = galiciaItem?.ask || bnaItem?.ask || defaultOficialAsk;
+
+  // Taxa BRL->USD da rede MODO compartilhada pelos bancos argentinos (se disponível em outro banco MODO no mesmo payload;
+  // senão estima dinamicamente a partir do Spot USD/BRL + spread típico eFX da rede MODO ~4,55%).
+  const peerModoProvider = finalProviders.find(
+    (p) =>
+      p.usdPerBrl &&
+      p.usdPerBrl > 0 &&
+      (p.slug === 'banco-credicoop' ||
+        p.slug === 'banco-nacion' ||
+        p.slug === 'banco-santander' ||
+        p.slug === 'banco-macro' ||
+        p.slug === 'banco-ciudad' ||
+        p.slug === 'banco-hipotecario')
+  );
+  const dynamicModoUsdPerBrl =
+    peerModoProvider?.usdPerBrl ??
+    (liveSpotUsdBrl && liveSpotUsdBrl > 1
+      ? Math.round((1 / liveSpotUsdBrl) * 1.0455 * 10000) / 10000
+      : 0.1851);
 
   if (!finalProviders.some((p) => p.slug === 'banco-galicia')) {
+    const galiciaPixRate = Math.round(dynamicModoUsdPerBrl * galiciaAsk * 1000) / 1000;
     finalProviders.push({
       slug: 'banco-galicia',
       prettyName: 'Banco Galicia',
-      arsPerBrlDirect: galiciaPixRate,
-      usdPerBrl: 0.1785,
+      arsPerBrlDirect: null,
+      usdPerBrl: dynamicModoUsdPerBrl,
       usdSymbol: 'BRLUSD',
       effectiveArsPerBrl: galiciaPixRate,
       isEstimatedArs: true,
@@ -860,16 +908,16 @@ async function fetchPixProvidersWithFallbacks(
   if (!finalProviders.some((p) => p.slug === 'banco-credicoop')) {
     const credicoopItem = usdProviders.find((p) => p.slug === 'banco-credicoop');
     const credicoopAsk = credicoopItem?.ask || bnaItem?.ask || defaultOficialAsk;
-    const credicoopPixRate = Math.round(0.1785 * credicoopAsk * 100) / 100;
+    const credicoopPixRate = Math.round(dynamicModoUsdPerBrl * credicoopAsk * 100) / 100;
     finalProviders.push({
       slug: 'banco-credicoop',
       prettyName: 'Banco Credicoop',
-      arsPerBrlDirect: credicoopPixRate,
-      usdPerBrl: 0.1785,
+      arsPerBrlDirect: null,
+      usdPerBrl: dynamicModoUsdPerBrl,
       usdSymbol: 'BRLUSD',
       effectiveArsPerBrl: credicoopPixRate,
       isEstimatedArs: true,
-      estimationBasis: 'Oficial CBU',
+      estimationBasis: 'MODO',
       logo: '/logos/credicoop.png',
       url: 'https://www.bancocredicoop.coop/',
       isPix: true,
@@ -913,16 +961,16 @@ function saveCachedMarketBundle(bundle: LiveMarketBundle): void {
  * Fallback inicial calibrado caso o celular abra pela 1ª vez totalmente sem rede (modo avião).
  */
 export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
-  arqLiveRate: 307.21,
-  arqUsdPerBrl: 0.1863,
+  arqLiveRate: 311.58,
+  arqUsdPerBrl: 0.1776,
   pixProviders: [
     {
       slug: 'banco-galicia',
       prettyName: 'Banco Galicia',
-      arsPerBrlDirect: 295.885,
-      usdPerBrl: 0.19028,
+      arsPerBrlDirect: null,
+      usdPerBrl: 0.1851,
       usdSymbol: 'BRLUSD',
-      effectiveArsPerBrl: 295.885,
+      effectiveArsPerBrl: 306.341,
       isEstimatedArs: true,
       estimationBasis: 'MODO',
       logo: '/logos/galicia.png',
@@ -935,10 +983,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     {
       slug: 'banco-credicoop',
       prettyName: 'Banco Credicoop',
-      arsPerBrlDirect: 305.19,
-      usdPerBrl: 0.1919,
+      arsPerBrlDirect: 310.8,
+      usdPerBrl: 0.185,
       usdSymbol: 'BRLUSD',
-      effectiveArsPerBrl: 305.19,
+      effectiveArsPerBrl: 310.8,
       isEstimatedArs: false,
       logo: '/logos/credicoop.png',
       url: 'https://www.bancocredicoop.coop/',
@@ -948,27 +996,12 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       stale: false,
     },
     {
-      slug: 'cocos',
-      prettyName: 'Cocos Pix',
-      arsPerBrlDirect: 306.67,
-      usdPerBrl: 0.1982,
-      usdSymbol: 'BRLUSD',
-      effectiveArsPerBrl: 306.67,
-      isEstimatedArs: false,
-      logo: 'https://images.compara.ar/cocos.png',
-      url: 'https://comparapix.ar',
-      isPix: true,
-      hasFees: false,
-      updatedAt: null,
-      stale: false,
-    },
-    {
       slug: 'arq',
       prettyName: 'ARQ (DolarApp)',
-      arsPerBrlDirect: 307.21,
-      usdPerBrl: 0.1863,
+      arsPerBrlDirect: 311.58,
+      usdPerBrl: 0.1776,
       usdSymbol: 'BRLUSD',
-      effectiveArsPerBrl: 307.21,
+      effectiveArsPerBrl: 311.58,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/arq.png',
       url: 'https://comparapix.ar',
@@ -980,10 +1013,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     {
       slug: 'ripio',
       prettyName: 'Ripio',
-      arsPerBrlDirect: 310.29,
-      usdPerBrl: 0.1875,
+      arsPerBrlDirect: 311.88,
+      usdPerBrl: 0.178,
       usdSymbol: 'BRLUSDT',
-      effectiveArsPerBrl: 310.29,
+      effectiveArsPerBrl: 311.88,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/ripio.svg',
       url: 'https://comparapix.ar',
@@ -993,12 +1026,27 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       stale: false,
     },
     {
+      slug: 'cocos',
+      prettyName: 'Cocos Pix',
+      arsPerBrlDirect: 312.12,
+      usdPerBrl: 0.1899,
+      usdSymbol: 'BRLUSD',
+      effectiveArsPerBrl: 312.12,
+      isEstimatedArs: false,
+      logo: 'https://images.compara.ar/cocos.png',
+      url: 'https://comparapix.ar',
+      isPix: true,
+      hasFees: false,
+      updatedAt: null,
+      stale: false,
+    },
+    {
       slug: 'vesseo',
       prettyName: 'Vesseo',
-      arsPerBrlDirect: 310.76,
-      usdPerBrl: 0.1873,
+      arsPerBrlDirect: 314.4,
+      usdPerBrl: 0.1787,
       usdSymbol: 'BRLUSDT',
-      effectiveArsPerBrl: 310.76,
+      effectiveArsPerBrl: 314.4,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/vesseo.svg',
       url: 'https://comparapix.ar',
@@ -1010,10 +1058,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     {
       slug: 'astropay',
       prettyName: 'AstroPay',
-      arsPerBrlDirect: 310.8,
-      usdPerBrl: 0.1902,
+      arsPerBrlDirect: 314.55,
+      usdPerBrl: 0.1813,
       usdSymbol: 'BRLUSD',
-      effectiveArsPerBrl: 310.8,
+      effectiveArsPerBrl: 314.55,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/astropay.png',
       url: 'https://comparapix.ar',
@@ -1025,10 +1073,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     {
       slug: 'fiwind',
       prettyName: 'Fiwind',
-      arsPerBrlDirect: 313.4,
-      usdPerBrl: 0.1894,
+      arsPerBrlDirect: 317.3,
+      usdPerBrl: 0.1811,
       usdSymbol: 'BRLUSDT',
-      effectiveArsPerBrl: 313.4,
+      effectiveArsPerBrl: 317.3,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/fiwind.png',
       url: 'https://comparapix.ar',
@@ -1040,10 +1088,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     {
       slug: 'belo',
       prettyName: 'Belo',
-      arsPerBrlDirect: 317.7,
-      usdPerBrl: 0.192,
+      arsPerBrlDirect: 317.5,
+      usdPerBrl: 0.1808,
       usdSymbol: 'BRLUSDT',
-      effectiveArsPerBrl: 317.7,
+      effectiveArsPerBrl: 317.5,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/belo.png',
       url: 'https://comparapix.ar',
@@ -1055,10 +1103,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     {
       slug: 'lemon',
       prettyName: 'Lemon Cash',
-      arsPerBrlDirect: 317.87,
-      usdPerBrl: 0.1906,
+      arsPerBrlDirect: 323.48,
+      usdPerBrl: 0.1824,
       usdSymbol: 'BRLUSD',
-      effectiveArsPerBrl: 317.87,
+      effectiveArsPerBrl: 323.48,
       isEstimatedArs: false,
       logo: 'https://images.compara.ar/lemon.png',
       url: 'https://comparapix.ar',
@@ -1070,26 +1118,11 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
   ],
   usdProviders: [
     {
-      slug: 'uala',
-      name: 'uala',
-      prettyName: 'Ualá',
-      bid: 1628,
-      ask: 1650,
-      logoUrl: 'https://api.argentinadatos.com/static/logos/uala.png',
-      is24x7: true,
-      url: 'https://comparadolar.ar',
-      pctVariation: 0,
-      isBank: true,
-      usdType: 'Oficial',
-      lastSeenAt: null,
-      stale: false,
-    },
-    {
       slug: 'brubank-ultra',
-      name: 'brubank',
-      prettyName: 'Brubank',
-      bid: 1605,
-      ask: 1645,
+      name: 'brubank-ultra',
+      prettyName: 'Brubank Ultra',
+      bid: 1615,
+      ask: 1640,
       logoUrl: 'https://api.argentinadatos.com/static/logos/brubank.png',
       is24x7: true,
       url: 'https://comparadolar.ar',
@@ -1115,11 +1148,26 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       stale: false,
     },
     {
+      slug: 'uala',
+      name: 'uala',
+      prettyName: 'Ualá',
+      bid: 1625,
+      ask: 1646,
+      logoUrl: 'https://api.argentinadatos.com/static/logos/uala.png',
+      is24x7: true,
+      url: 'https://comparadolar.ar',
+      pctVariation: 0,
+      isBank: true,
+      usdType: 'Oficial',
+      lastSeenAt: null,
+      stale: false,
+    },
+    {
       slug: 'reba',
       name: 'reba',
       prettyName: 'Reba',
       bid: 1600,
-      ask: 1645,
+      ask: 1650,
       logoUrl: 'https://api.argentinadatos.com/static/logos/reba.png',
       is24x7: true,
       url: 'https://comparadolar.ar',
@@ -1148,7 +1196,7 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       slug: 'banco-credicoop',
       name: 'banco-credicoop',
       prettyName: 'Banco Credicoop',
-      bid: 1610.3,
+      bid: 1605,
       ask: 1655,
       logoUrl: '/logos/credicoop.png',
       is24x7: false,
@@ -1163,8 +1211,8 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       slug: 'banco-galicia',
       name: 'banco-galicia',
       prettyName: 'Banco Galicia',
-      bid: 1610.3,
-      ask: 1649.7,
+      bid: 1605,
+      ask: 1655,
       logoUrl: '/logos/galicia.png',
       is24x7: false,
       url: 'https://www.galicia.ar/',
@@ -1178,10 +1226,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
   oficialBanks: [
     {
       slug: 'brubank-ultra',
-      name: 'brubank',
-      prettyName: 'Brubank',
-      bid: 1605,
-      ask: 1645,
+      name: 'brubank-ultra',
+      prettyName: 'Brubank Ultra',
+      bid: 1615,
+      ask: 1640,
       logoUrl: 'https://api.argentinadatos.com/static/logos/brubank.png',
       is24x7: true,
       url: 'https://comparadolar.ar',
@@ -1207,11 +1255,26 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       stale: false,
     },
     {
+      slug: 'uala',
+      name: 'uala',
+      prettyName: 'Ualá',
+      bid: 1625,
+      ask: 1646,
+      logoUrl: 'https://api.argentinadatos.com/static/logos/uala.png',
+      is24x7: true,
+      url: 'https://comparadolar.ar',
+      pctVariation: 0,
+      isBank: true,
+      usdType: 'Oficial',
+      lastSeenAt: null,
+      stale: false,
+    },
+    {
       slug: 'reba',
       name: 'reba',
       prettyName: 'Reba',
       bid: 1600,
-      ask: 1645,
+      ask: 1650,
       logoUrl: 'https://api.argentinadatos.com/static/logos/reba.png',
       is24x7: true,
       url: 'https://comparadolar.ar',
@@ -1225,8 +1288,8 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       slug: 'banco-galicia',
       name: 'banco-galicia',
       prettyName: 'Banco Galicia',
-      bid: 1610.3,
-      ask: 1649.7,
+      bid: 1605,
+      ask: 1655,
       logoUrl: '/logos/galicia.png',
       is24x7: false,
       url: 'https://www.galicia.ar/',
@@ -1237,25 +1300,10 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
       stale: false,
     },
     {
-      slug: 'uala',
-      name: 'uala',
-      prettyName: 'Ualá',
-      bid: 1628,
-      ask: 1650,
-      logoUrl: 'https://api.argentinadatos.com/static/logos/uala.png',
-      is24x7: true,
-      url: 'https://comparadolar.ar',
-      pctVariation: 0,
-      isBank: true,
-      usdType: 'Oficial',
-      lastSeenAt: null,
-      stale: false,
-    },
-    {
       slug: 'banco-credicoop',
       name: 'banco-credicoop',
       prettyName: 'Banco Credicoop',
-      bid: 1610.3,
+      bid: 1605,
       ask: 1655,
       logoUrl: '/logos/credicoop.png',
       is24x7: false,
@@ -1268,15 +1316,22 @@ export const CALIBRATED_FALLBACK_BUNDLE: LiveMarketBundle = {
     },
   ],
   spotUsdBrl: {
-    bid: 5.42,
-    ask: 5.42,
+    bid: 5.65,
+    ask: 5.65,
     pctChange: 0,
     updatedAt: new Date().toISOString(),
     source: 'fallback',
   },
   spotUsdArs: {
-    bid: 1535.8,
-    ask: 1535.8,
+    bid: 1628,
+    ask: 1628,
+    pctChange: 0,
+    updatedAt: new Date().toISOString(),
+    source: 'fallback',
+  },
+  spotEurUsd: {
+    bid: 1.0694,
+    ask: 1.0694,
     pctChange: 0,
     updatedAt: new Date().toISOString(),
     source: 'fallback',
@@ -1320,11 +1375,17 @@ export async function fetchLiveMarketBundle(): Promise<LiveMarketBundle> {
   let arqUsdPerBrl = cached?.arqUsdPerBrl ?? CALIBRATED_FALLBACK_BUNDLE.arqUsdPerBrl;
   let pixSource: LiveMarketBundle['pixSource'] = 'cache';
 
+  const liveSpotUsdBrlForFallback =
+    spotResult.status === 'fulfilled' && spotResult.value.spotUsdBrl
+      ? spotResult.value.spotUsdBrl.bid
+      : cached?.spotUsdBrl?.bid ?? null;
+
   try {
     const pixData = await fetchPixProvidersWithFallbacks(
       usdData.usdProviders,
       bestOficialAsk,
-      avgCriptoAsk
+      avgCriptoAsk,
+      liveSpotUsdBrlForFallback
     );
     pixProviders = pixData.providers;
     arqLiveRate = pixData.arqLiveRate ?? arqLiveRate;

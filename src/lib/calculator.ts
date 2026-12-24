@@ -50,23 +50,26 @@ export function calculateDualCardQuotes(params: {
   dolarOficial: number;
   liveSpotUsdBrl: number;
   config: CalculatorConfig;
+  /** Cotação ao vivo da ARQ para referência do Método A (-5,35% vs ARQ); se omitida, usa cotacaoArq */
+  arqReferenceRate?: number | null;
 }): DualCardQuoteResult {
-  const { cotacaoArq, dolarOficial, liveSpotUsdBrl, config } = params;
+  const { cotacaoArq, dolarOficial, liveSpotUsdBrl, config, arqReferenceRate } = params;
 
   const safeArq = Math.max(0, cotacaoArq);
+  const safeArqRef =
+    arqReferenceRate && arqReferenceRate > 0 ? arqReferenceRate : safeArq;
   const safeOficial = Math.max(0, dolarOficial);
   const effectiveSpot =
     config.customSpotUsdBrl && config.customSpotUsdBrl > 0
       ? config.customSpotUsdBrl
       : liveSpotUsdBrl > 0
         ? liveSpotUsdBrl
-        : 5.39;
+        : 5.65;
 
-  // Método A: Cotacao_ARQ * 0.9465 * (Dolar_Oficial_Input / 1540)
+  // Método A: Proporção empírica direta (-5,35% sobre a cotação ARQ atual).
+  // Como a cotação ARQ já reflete o câmbio USD/ARS vigente, não se aplica multiplicador extra de dólar oficial.
   const metodoACotacaoEstimada =
-    safeArq > 0 && safeOficial > 0
-      ? safeArq * config.empiricalFactor * (safeOficial / config.empiricalBaseOficial)
-      : 0;
+    safeArqRef > 0 ? safeArqRef * config.empiricalFactor : 0;
 
   const metodoAEconomiaPorReal = safeArq > 0 ? safeArq - metodoACotacaoEstimada : 0;
   const metodoADescontoPct =
@@ -187,6 +190,8 @@ export function simulateReverseFromArs(params: {
   usdBrlBandeira: number;
   usdBrlComercialSpot: number;
   cotacaoPix: number;
+  /** Cotação EUR/USD ao vivo (se omitida, usa fallback empírico calibrado) */
+  eurToUsdRate?: number;
 }): ReverseArsSimulationResult {
   const {
     valorArs,
@@ -194,7 +199,13 @@ export function simulateReverseFromArs(params: {
     usdBrlBandeira,
     usdBrlComercialSpot,
     cotacaoPix,
+    eurToUsdRate,
   } = params;
+
+  const effectiveEurToUsd =
+    eurToUsdRate && eurToUsdRate > 0.5 && eurToUsdRate < 2.5
+      ? eurToUsdRate
+      : EMPIRICAL_EUR_TO_USD_CARD_RATE;
 
   const safeArs = Math.max(0, valorArs);
   if (safeArs <= 0) {
@@ -215,11 +226,11 @@ export function simulateReverseFromArs(params: {
 
   const cardUsd = dolarOficialBanco > 0 ? safeArs / dolarOficialBanco : 0;
   const cardBrl = usdBrlBandeira > 0 ? cardUsd * usdBrlBandeira : 0;
-  const cardEur = cardUsd / EMPIRICAL_EUR_TO_USD_CARD_RATE;
+  const cardEur = cardUsd / effectiveEurToUsd;
 
   const pixBrl = cotacaoPix > 0 ? safeArs / cotacaoPix : 0;
   const pixUsd = usdBrlComercialSpot > 0 ? pixBrl / usdBrlComercialSpot : 0;
-  const pixEur = pixUsd / EMPIRICAL_EUR_TO_USD_CARD_RATE;
+  const pixEur = pixUsd / effectiveEurToUsd;
 
   const diffBrlAbs = Math.abs(cardBrl - pixBrl);
   const baseBrl = Math.min(cardBrl, pixBrl);

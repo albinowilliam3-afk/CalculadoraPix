@@ -10,6 +10,7 @@ import {
   Pointer,
   Sparkles,
 } from 'lucide-react';
+import { filterRealPixProviders } from '../lib/apiService';
 import type {
   DavidSpendingFeedback,
   DualCardQuoteResult,
@@ -381,15 +382,14 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
     return combined;
   }, [oficialBanks, selectedBankSlug]);
 
-  // 2) Modo Pix: Top 5 carteiras Pix (garantindo ARQ, Credicoop e Galicia sempre visíveis)
+  // 2) Modo Pix: Top 5 carteiras Pix reais (sem cartão Real Cocos nem bancos sem Pix; garantindo Galicia, Credicoop e ARQ)
+  const realPixWallets = React.useMemo(
+    () => filterRealPixProviders(pixProviders),
+    [pixProviders]
+  );
+
   const top5PixWallets = React.useMemo(() => {
-    const walletsOnly = pixProviders.filter(
-      (p) =>
-        p.estimationBasis !== 'Oficial CBU' ||
-        p.slug === 'banco-credicoop' ||
-        p.slug === 'banco-galicia'
-    );
-    const sourceList = walletsOnly.length > 0 ? walletsOnly : pixProviders;
+    const sourceList = realPixWallets.length > 0 ? realPixWallets : pixProviders;
     const topFive = sourceList.slice(0, 5);
 
     const hasCredicoop = topFive.some((p) => p.slug === 'banco-credicoop');
@@ -428,7 +428,7 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
       combined.push(selectedItem);
     }
     return combined;
-  }, [pixProviders, selectedPixSlug]);
+  }, [pixProviders, realPixWallets, selectedPixSlug]);
 
   const currentInputValue = isArsInput
     ? arsBudgetInput
@@ -1055,6 +1055,18 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
                     <em>Stop Debit</em>) para zerar os 30% de imposto (`-{formatPct(cardSpreadPct, 2)}` spread).
                   </p>
                 </>
+              ) : activePixProvider?.estimationBasis === 'MODO' ? (
+                <p>
+                  ⚡ No <strong>Pix via MODO ({activePixName})</strong>, a plataforma{' '}
+                  <strong>MODO</strong> converte Reais para Dólar em tempo real (
+                  <strong className="tabular-nums">
+                    US$ {formatUsd(activePixProvider.usdPerBrl || 0, 4)}/R$
+                  </strong>
+                  ) e, ao pagar em Pesos, o banco faz a conversão pelo{' '}
+                  <strong>Dólar Oficial</strong> do dia. Cotação estimada:{' '}
+                  <strong className="tabular-nums">$ {formatArs(activePixRate)} ARS</strong> por{' '}
+                  <strong>R$ 1,00</strong>.
+                </p>
               ) : (
                 <p>
                   ⚡ No <strong>Pix via {activePixName}</strong>, o valor em Pesos sai na
@@ -1182,11 +1194,8 @@ export const SmartConverterHero: React.FC<SmartConverterHeroProps> = ({
               : top5PixWallets.map((wallet) => {
                   const wRate = wallet.effectiveArsPerBrl || 0;
                   const isSelected = !isArqManual && selectedPixSlug === wallet.slug;
-                  const walletsOnly = pixProviders.filter(
-                    (p) => p.estimationBasis !== 'Oficial CBU'
-                  );
                   const rankInPix =
-                    (walletsOnly.length > 0 ? walletsOnly : pixProviders).findIndex(
+                    (realPixWallets.length > 0 ? realPixWallets : pixProviders).findIndex(
                       (p) => p.slug === wallet.slug
                     ) + 1;
 

@@ -31,9 +31,9 @@ const LINE_COLORS = [
 ];
 
 const DEFAULT_HISTORY_SLUGS = [
-  'real-cocos',
   'banco-credicoop',
   'arq',
+  'cocos',
   'astropay',
   'lemon',
 ];
@@ -635,6 +635,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ pixProviders }) => {
                   <span className="min-w-0 flex-1 truncate text-sm font-bold">
                     {p.prettyName}
                   </span>
+                  {symbol === 'BRLARS' && p.arsPerBrlDirect === null && (
+                    <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
+                      só USD
+                    </span>
+                  )}
                   <span
                     className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
                       isSelected

@@ -17,7 +17,7 @@ const SOURCES = {
     },
   },
   usdbrl: {
-    url: 'https://economia.awesomeapi.com.br/json/last/USD-BRL,USD-ARS',
+    url: 'https://economia.awesomeapi.com.br/json/last/USD-BRL,USD-ARS,EUR-USD',
     fallbackUrl: 'https://open.er-api.com/v6/latest/USD',
     headers: {
       Accept: 'application/json',
@@ -115,11 +115,11 @@ async function fetchTradingViewFxIdc() {
 }
 
 /**
- * Nível 2 (Backup em tempo real): Yahoo Finance Spark (1 único request para BRL=X e ARS=X)
+ * Nível 2 (Backup em tempo real): Yahoo Finance Spark (1 único request para BRL=X, ARS=X e EURUSD=X)
  */
 async function fetchYahooSpark() {
   const res = await fetch(
-    'https://query2.finance.yahoo.com/v8/finance/spark?symbols=BRL=X,ARS=X&range=1d&interval=1m',
+    'https://query2.finance.yahoo.com/v8/finance/spark?symbols=BRL=X,ARS=X,EURUSD=X&range=1d&interval=1m',
     {
       cache: 'no-store',
       headers: SIMPLE_UA_HEADERS,
@@ -133,20 +133,20 @@ async function fetchYahooSpark() {
 
   const json = await res.json();
 
-  const extract = (entry, minValid) => {
+  const extract = (entry, minValid, maxValid = Infinity) => {
     if (!entry || !Array.isArray(entry.close)) return null;
     // Pega o último valor numérico não-nulo do array close
     let lastPrice = NaN;
     let lastTs = 0;
     for (let i = entry.close.length - 1; i >= 0; i--) {
       const val = Number(entry.close[i]);
-      if (Number.isFinite(val) && val > minValid) {
+      if (Number.isFinite(val) && val > minValid && val < maxValid) {
         lastPrice = val;
         lastTs = Number(entry.timestamp?.[i] || 0);
         break;
       }
     }
-    if (!Number.isFinite(lastPrice) || lastPrice <= minValid) return null;
+    if (!Number.isFinite(lastPrice) || lastPrice <= minValid || lastPrice >= maxValid) return null;
 
     const prevClose = Number(entry.chartPreviousClose ?? entry.previousClose ?? 0);
     const pctChange =
@@ -171,14 +171,15 @@ async function fetchYahooSpark() {
   return {
     USDBRL: extract(json?.['BRL=X'], 1),
     USDARS: extract(json?.['ARS=X'], 100),
+    EURUSD: extract(json?.['EURUSD=X'], 0.5, 2.5),
   };
 }
 
 /**
  * Nível 3 (Backup em tempo real): Wise Live Mid-Market
  */
-async function fetchWisePair(targetCurrency) {
-  const url = `https://wise.com/rates/live?source=USD&target=${targetCurrency}`;
+async function fetchWisePair(sourceCurrency, targetCurrency) {
+  const url = `https://wise.com/rates/live?source=${sourceCurrency}&target=${targetCurrency}`;
   const res = await fetch(url, {
     cache: 'no-store',
     headers: SIMPLE_UA_HEADERS,
@@ -186,13 +187,13 @@ async function fetchWisePair(targetCurrency) {
   });
 
   if (!res.ok) {
-    throw new Error(`Wise USD-${targetCurrency} HTTP ${res.status}`);
+    throw new Error(`Wise ${sourceCurrency}-${targetCurrency} HTTP ${res.status}`);
   }
 
   const json = await res.json();
   const price = Number(json?.value);
   if (!Number.isFinite(price) || price <= 0) {
-    throw new Error(`Wise USD-${targetCurrency} invalid value`);
+    throw new Error(`Wise ${sourceCurrency}-${targetCurrency} invalid value`);
   }
 
   const timeMs = Number(json?.time);
@@ -226,31 +227,39 @@ async function handleSpotUsdBrlArs() {
     // Segue para Nível 2
   }
 
-  // Nível 2: Yahoo Finance Spark (1 request para ambos os pares)
-  if (!USDBRL || !USDARS) {
+  // Nível 2: Yahoo Finance Spark (1 request para BRL=X, ARS=X e EURUSD=X)
+  if (!USDBRL || !USDARS || !EURUSD) {
     try {
       const yh = await fetchYahooSpark();
       if (!USDBRL && yh.USDBRL) USDBRL = yh.USDBRL;
       if (!USDARS && yh.USDARS) USDARS = yh.USDARS;
+      if (!EURUSD && yh.EURUSD) EURUSD = yh.EURUSD;
     } catch {
       // Segue para Nível 3
     }
   }
 
   // Nível 3: Wise Live Mid-Market
-  if (!USDBRL || !USDARS) {
+  if (!USDBRL || !USDARS || !EURUSD) {
     const calls = [];
     if (!USDBRL) {
       calls.push(
-        fetchWisePair('BRL').then((v) => {
+        fetchWisePair('USD', 'BRL').then((v) => {
           USDBRL = v;
         })
       );
     }
     if (!USDARS) {
       calls.push(
-        fetchWisePair('ARS').then((v) => {
+        fetchWisePair('USD', 'ARS').then((v) => {
           USDARS = v;
+        })
+      );
+    }
+    if (!EURUSD) {
+      calls.push(
+        fetchWisePair('EUR', 'USD').then((v) => {
+          EURUSD = v;
         })
       );
     }
@@ -258,7 +267,7 @@ async function handleSpotUsdBrlArs() {
   }
 
   // Nível 4: AwesomeAPI (fallback secundário caso todas as fontes real-time falhem)
-  if (!USDBRL || !USDARS) {
+  if (!USDBRL || !USDARS || !EURUSD) {
     try {
       const awRes = await fetch(SOURCES.usdbrl.url, {
         cache: 'no-store',
@@ -292,6 +301,21 @@ async function handleSpotUsdBrlArs() {
             timestamp: awData.USDARS.timestamp || String(Math.floor(Date.now() / 1000)),
             source: 'awesomeapi',
           };
+        }
+        if (!EURUSD && awData?.EURUSD?.bid) {
+          const bid = Number.parseFloat(awData.EURUSD.bid);
+          const ask = Number.parseFloat(awData.EURUSD.ask || awData.EURUSD.bid);
+          const mid = Number.isFinite(ask) ? (bid + ask) / 2 : bid;
+          if (Number.isFinite(mid) && mid > 0.5 && mid < 2.5) {
+            EURUSD = {
+              bid: String(bid),
+              ask: String(Number.isFinite(ask) ? ask : bid),
+              mid: String(mid),
+              pctChange: awData.EURUSD.pctChange || '0',
+              timestamp: awData.EURUSD.timestamp || String(Math.floor(Date.now() / 1000)),
+              source: 'awesomeapi',
+            };
+          }
         }
       }
     } catch {

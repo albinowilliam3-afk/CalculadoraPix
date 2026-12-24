@@ -21,17 +21,20 @@ import {
   evaluateTripSpendingAlerts,
 } from '../src/lib/trip.ts';
 
-test('calculateDualCardQuotes computes Method A and Method B consistently', () => {
+test('calculateDualCardQuotes computes Method A and Method B consistently without double-counting USD/ARS', () => {
   const quotes = calculateDualCardQuotes({
-    cotacaoArq: 306.89,
-    dolarOficial: 1650,
-    liveSpotUsdBrl: 5.5,
+    cotacaoArq: 311.58,
+    dolarOficial: 1646,
+    liveSpotUsdBrl: 5.6487,
     config: DEFAULT_CONFIG,
   });
 
-  assert.ok(quotes.usdBrlBandeira < 5.5);
+  assert.ok(quotes.usdBrlBandeira < 5.6487);
   assert.ok(quotes.metodoBCotacaoContinua > 0);
-  assert.ok(Math.abs(quotes.metodoBCotacaoContinua - 1650 / quotes.usdBrlBandeira) < 1e-9);
+  assert.ok(Math.abs(quotes.metodoBCotacaoContinua - 1646 / quotes.usdBrlBandeira) < 1e-9);
+  // Method A must be strictly ~5.35% below ARQ (not inflated by dolarOficial / 1540)
+  assert.ok(Math.abs(quotes.metodoACotacaoEstimada - 311.58 * DEFAULT_CONFIG.empiricalFactor) < 1e-9);
+  assert.ok(quotes.metodoACotacaoEstimada < 311.58);
 });
 
 test('simulateReverseFromArs converts Pesos to BRL, USD, and EUR accurately', () => {
@@ -93,6 +96,20 @@ test('simulateReverseFromArs round-trips with calibrated Euro transaction (€ 3
 
   assert.ok(Math.abs(result.cardUsd - 35.68) < 1e-9);
   assert.ok(Math.abs(result.cardEur - 31.45) < 1e-6);
+});
+
+test('simulateReverseFromArs respects live eurToUsdRate when provided', () => {
+  const result = simulateReverseFromArs({
+    valorArs: 1650 * 106.94,
+    dolarOficialBanco: 1650,
+    usdBrlBandeira: 5.6,
+    usdBrlComercialSpot: 5.65,
+    cotacaoPix: 306.5,
+    eurToUsdRate: 1.0694,
+  });
+
+  assert.ok(Math.abs(result.cardUsd - 106.94) < 1e-9);
+  assert.ok(Math.abs(result.cardEur - 100) < 1e-6);
 });
 
 test('simulateReverseFromArs handles zero or negative input safely', () => {
