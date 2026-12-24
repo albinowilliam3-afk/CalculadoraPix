@@ -5,6 +5,7 @@ import {
   DEFAULT_CONFIG,
   EMPIRICAL_EUR_TO_USD_CARD_RATE,
   roundUp2Decimals,
+  simulateRateScenario,
   simulateRealPurchase,
   simulateReverseFromArs,
 } from '../src/lib/calculator.ts';
@@ -201,4 +202,82 @@ test('evaluateTripSpendingAlerts triggers when FX rise pushes ARS total above li
   assert.equal(fired[0].id, 'ars-ars');
   assert.equal(fired[0].currentValue, 111000);
   assert.equal(fired[0].causedByFxRise, true);
+});
+
+test('simulateRateScenario matches live baseline exactly when inputs are unchanged', () => {
+  const res = simulateRateScenario({
+    amount: 100,
+    direction: 'BRL_TO_ARS',
+    liveSpotUsdBrl: 5.65,
+    liveCardBankAsk: 1645,
+    livePixRate: 306.506,
+    livePixModoUsdPerBrl: 0.1852,
+    simUsdBrl: 5.65,
+    simUsdArsOficial: 1645,
+    cardSpread: DEFAULT_CONFIG.cardSpread,
+  });
+
+  assert.equal(res.cardRateDelta, 0);
+  assert.equal(res.pixRateDelta, 0);
+  assert.equal(res.cardDeltaArs, 0);
+  assert.equal(res.pixDeltaArs, 0);
+  assert.equal(res.simPixModoUsdPerBrl, 0.1852);
+});
+
+test('simulateRateScenario lowers ARS cost when USD/BRL rises to 5.80 and/or USD/ARS drops to 1600', () => {
+  // Scenario 1: USD/BRL -> 5.80 only
+  const brlUp = simulateRateScenario({
+    amount: 100,
+    direction: 'BRL_TO_ARS',
+    liveSpotUsdBrl: 5.6487,
+    liveCardBankAsk: 1645,
+    livePixRate: 306.506,
+    livePixModoUsdPerBrl: 0.1852,
+    simUsdBrl: 5.8,
+    simUsdArsOficial: 1645,
+    cardSpread: DEFAULT_CONFIG.cardSpread,
+  });
+
+  assert.ok(brlUp.simCardRate < brlUp.liveCardRate);
+  assert.ok(brlUp.simPixRate < brlUp.livePixRate);
+  assert.ok(Math.abs(brlUp.simCardRate - 1645 / (5.8 * (1 - DEFAULT_CONFIG.cardSpread))) < 1e-9);
+  assert.ok(brlUp.cardDeltaArs < 0);
+  assert.ok(brlUp.pixDeltaArs < 0);
+  assert.ok(brlUp.simPixModoUsdPerBrl !== null && brlUp.simPixModoUsdPerBrl < 0.1852);
+
+  // Scenario 2: Both USD/BRL -> 5.80 and USD/ARS -> 1600
+  const both = simulateRateScenario({
+    amount: 100,
+    direction: 'BRL_TO_ARS',
+    liveSpotUsdBrl: 5.6487,
+    liveCardBankAsk: 1645,
+    livePixRate: 306.506,
+    livePixModoUsdPerBrl: 0.1852,
+    simUsdBrl: 5.8,
+    simUsdArsOficial: 1600,
+    cardSpread: DEFAULT_CONFIG.cardSpread,
+  });
+
+  assert.ok(both.simCardRate < brlUp.simCardRate);
+  assert.ok(both.simPixRate < brlUp.simPixRate);
+  assert.ok(Math.abs(both.simCardRate - 1600 / (5.8 * (1 - DEFAULT_CONFIG.cardSpread))) < 1e-9);
+});
+
+test('simulateRateScenario works in reverse (ARS -> BRL) yielding more BRL when rates improve', () => {
+  const rev = simulateRateScenario({
+    amount: 30000,
+    direction: 'ARS_TO_BRL',
+    liveSpotUsdBrl: 5.65,
+    liveCardBankAsk: 1645,
+    livePixRate: 306.5,
+    simUsdBrl: 5.8,
+    simUsdArsOficial: 1600,
+    cardSpread: DEFAULT_CONFIG.cardSpread,
+  });
+
+  assert.ok(rev.simCardBrl > rev.liveCardBrl);
+  assert.ok(rev.simPixBrl > rev.livePixBrl);
+  assert.ok(rev.cardDeltaBrl > 0);
+  assert.ok(rev.pixDeltaBrl > 0);
+  assert.equal(rev.cardWinsSimulated, true);
 });

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowLeftRight, DollarSign, Plus } from 'lucide-react';
+import { ArrowLeftRight, DollarSign, Plus, Radio, Sparkles } from 'lucide-react';
 import { APP_TABS, BottomNav, type AppTab } from './components/BottomNav';
 import { ArgentinaDollarsBar } from './components/ArgentinaDollarsBar';
 import { DavidWarningModal } from './components/DavidWarningModal';
@@ -8,6 +8,7 @@ import { HistoryView } from './components/HistoryView';
 import { InstallAppDialog } from './components/InstallAppDialog';
 import { LiveHeader } from './components/LiveHeader';
 import { QuickCalculator } from './components/QuickCalculator';
+import { QuoteSimulator } from './components/QuoteSimulator';
 import { RankingTabs } from './components/RankingTabs';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SmartConverterHero } from './components/SmartConverterHero';
@@ -227,6 +228,7 @@ export const App: React.FC = () => {
   const isRefreshingRef = useRef<boolean>(false);
   const [activeTab, setActiveTab] = useState<AppTab>(resolveInitialTab);
   const [quotesSubView, setQuotesSubView] = useState<'ranking' | 'buy-usd'>('ranking');
+  const [fullSubView, setFullSubView] = useState<'live' | 'simulator'>('live');
   const [quickMethod, setQuickMethod] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(QUICK_METHOD_KEY);
@@ -1334,7 +1336,53 @@ export const App: React.FC = () => {
 
         {activeTab === 'full' && (
           <>
-            <SmartConverterHero
+            <div
+              role="tablist"
+              aria-label="Modo da calculadora completa"
+              className="bank-surface grid grid-cols-2 gap-1.5 rounded-2xl p-1.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={fullSubView === 'live'}
+                onClick={() => setFullSubView('live')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
+                  fullSubView === 'live'
+                    ? 'bg-[#5664F5] text-white shadow-md shadow-indigo-500/25'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <Radio className="h-4 w-4 shrink-0" />
+                <span className="truncate">Ao vivo</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={fullSubView === 'simulator'}
+                onClick={() => setFullSubView('simulator')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition active:scale-[0.98] ${
+                  fullSubView === 'simulator'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <Sparkles className="h-4 w-4 shrink-0" />
+                <span className="truncate">Simular câmbio</span>
+              </button>
+            </div>
+
+            {fullSubView === 'simulator' ? (
+              <QuoteSimulator
+                liveSpotUsdBrl={dualQuotes.usdBrlComercialSpot}
+                oficialBanks={market.oficialBanks}
+                pixProviders={market.pixProviders}
+                defaultBankSlug={userState.selectedBankSlug}
+                defaultPixSlug={selectedPixSlug}
+                cardSpread={userState.config.cardSpread}
+              />
+            ) : (
+              <>
+                <SmartConverterHero
               paymentMode={paymentMode}
               inputCurrency={inputCurrency}
               converterDirection={converterDirection}
@@ -1483,6 +1531,8 @@ export const App: React.FC = () => {
                 <Plus className="h-4 w-4" />
                 Salvar esta compra nos Gastos da viagem
               </button>
+            )}
+              </>
             )}
           </>
         )}

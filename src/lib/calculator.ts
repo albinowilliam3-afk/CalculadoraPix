@@ -251,6 +251,219 @@ export function simulateReverseFromArs(params: {
   };
 }
 
+export interface RateScenarioParams {
+  /** Valor digitado (em BRL se direction === 'BRL_TO_ARS', ou em ARS se 'ARS_TO_BRL') */
+  amount: number;
+  direction: 'BRL_TO_ARS' | 'ARS_TO_BRL';
+  /** Cotações ao vivo (linha de base para comparação) */
+  liveSpotUsdBrl: number;
+  liveCardBankAsk: number;
+  livePixRate: number;
+  livePixModoUsdPerBrl?: number | null;
+  /** Cotações simuladas (E se...) */
+  simUsdBrl: number;
+  simUsdArsOficial: number;
+  /** Spread da bandeira Visa/Mastercard (ex: 0.0079 = 0,79%) */
+  cardSpread: number;
+}
+
+export interface RateScenarioResult {
+  direction: 'BRL_TO_ARS' | 'ARS_TO_BRL';
+  amount: number;
+  /** Variação percentual das premissas simuladas frente ao ao vivo */
+  usdBrlChangePct: number;
+  usdArsChangePct: number;
+  /** Taxas efetivas ARS por R$ 1 */
+  liveCardRate: number;
+  simCardRate: number;
+  cardRateDelta: number;
+  cardRateDeltaPct: number;
+  livePixRate: number;
+  simPixRate: number;
+  pixRateDelta: number;
+  pixRateDeltaPct: number;
+  simPixModoUsdPerBrl: number | null;
+  /** Totais em BRL_TO_ARS (quanto paga em Pesos + dólares na fatura) */
+  liveCardUsd: number;
+  simCardUsd: number;
+  liveCardArs: number;
+  simCardArs: number;
+  cardDeltaArs: number;
+  cardDeltaArsPct: number;
+  livePixArs: number;
+  simPixArs: number;
+  pixDeltaArs: number;
+  pixDeltaArsPct: number;
+  /** Totais em ARS_TO_BRL (quanto rende em Reais) */
+  liveCardBrl: number;
+  simCardBrl: number;
+  cardDeltaBrl: number;
+  cardDeltaBrlPct: number;
+  livePixBrl: number;
+  simPixBrl: number;
+  pixDeltaBrl: number;
+  pixDeltaBrlPct: number;
+  /** Comparativo Cartão vs Pix dentro do cenário simulado */
+  cardWinsSimulated: boolean;
+  simCardVsPixDiff: number;
+  simCardVsPixDiffPct: number;
+}
+
+/**
+ * Simulador "E se...": projeta Cartão USD e Transferência Pix para qualquer cenário
+ * de Dólar no Brasil (USD/BRL) e/ou Dólar Oficial na Argentina (USD/ARS), preservando
+ * o spread configurado da bandeira e a margem/spread real observada da carteira Pix.
+ */
+export function simulateRateScenario(params: RateScenarioParams): RateScenarioResult {
+  const {
+    amount,
+    direction,
+    liveSpotUsdBrl,
+    liveCardBankAsk,
+    livePixRate,
+    livePixModoUsdPerBrl,
+    simUsdBrl,
+    simUsdArsOficial,
+    cardSpread,
+  } = params;
+
+  const safeAmount = Math.max(0, Number.isFinite(amount) ? amount : 0);
+  const safeLiveSpot = liveSpotUsdBrl > 0 ? liveSpotUsdBrl : 5.65;
+  const safeLiveAsk = liveCardBankAsk > 0 ? liveCardBankAsk : 1650;
+  const safeLivePix = livePixRate > 0 ? livePixRate : 306.5;
+  const safeSimUsdBrl = simUsdBrl > 0 ? simUsdBrl : safeLiveSpot;
+  const safeSimUsdArs = simUsdArsOficial > 0 ? simUsdArsOficial : safeLiveAsk;
+  const safeSpread = Math.min(Math.max(cardSpread, 0), 0.25);
+
+  const brlRatio = safeLiveSpot / safeSimUsdBrl;
+  const arsRatio = safeSimUsdArs / safeLiveAsk;
+
+  const usdBrlChangePct = ((safeSimUsdBrl - safeLiveSpot) / safeLiveSpot) * 100;
+  const usdArsChangePct = ((safeSimUsdArs - safeLiveAsk) / safeLiveAsk) * 100;
+
+  const liveCardUsdBrl = safeLiveSpot * (1 - safeSpread);
+  const simCardUsdBrl = safeSimUsdBrl * (1 - safeSpread);
+
+  const liveCardRate = liveCardUsdBrl > 0 ? safeLiveAsk / liveCardUsdBrl : 0;
+  const simCardRate = simCardUsdBrl > 0 ? safeSimUsdArs / simCardUsdBrl : 0;
+  const cardRateDelta = simCardRate - liveCardRate;
+  const cardRateDeltaPct = liveCardRate > 0 ? (cardRateDelta / liveCardRate) * 100 : 0;
+
+  const simPixRate = safeLivePix * brlRatio * arsRatio;
+  const pixRateDelta = simPixRate - safeLivePix;
+  const pixRateDeltaPct = safeLivePix > 0 ? (pixRateDelta / safeLivePix) * 100 : 0;
+
+  const simPixModoUsdPerBrl =
+    livePixModoUsdPerBrl && livePixModoUsdPerBrl > 0
+      ? livePixModoUsdPerBrl * brlRatio
+      : null;
+
+  // Modo BRL -> ARS
+  const liveCardUsd =
+    direction === 'BRL_TO_ARS'
+      ? roundUp2Decimals(liveCardUsdBrl > 0 ? safeAmount / liveCardUsdBrl : 0)
+      : safeLiveAsk > 0
+        ? safeAmount / safeLiveAsk
+        : 0;
+  const simCardUsd =
+    direction === 'BRL_TO_ARS'
+      ? roundUp2Decimals(simCardUsdBrl > 0 ? safeAmount / simCardUsdBrl : 0)
+      : safeSimUsdArs > 0
+        ? safeAmount / safeSimUsdArs
+        : 0;
+
+  const liveCardArs =
+    direction === 'BRL_TO_ARS' ? liveCardUsd * safeLiveAsk : safeAmount;
+  const simCardArs =
+    direction === 'BRL_TO_ARS' ? simCardUsd * safeSimUsdArs : safeAmount;
+  const cardDeltaArs = simCardArs - liveCardArs;
+  const cardDeltaArsPct = liveCardArs > 0 ? (cardDeltaArs / liveCardArs) * 100 : 0;
+
+  const livePixArs =
+    direction === 'BRL_TO_ARS' ? safeAmount * safeLivePix : safeAmount;
+  const simPixArs =
+    direction === 'BRL_TO_ARS' ? safeAmount * simPixRate : safeAmount;
+  const pixDeltaArs = simPixArs - livePixArs;
+  const pixDeltaArsPct = livePixArs > 0 ? (pixDeltaArs / livePixArs) * 100 : 0;
+
+  // Modo ARS -> BRL
+  const liveCardBrl =
+    direction === 'ARS_TO_BRL' ? liveCardUsd * liveCardUsdBrl : safeAmount;
+  const simCardBrl =
+    direction === 'ARS_TO_BRL' ? simCardUsd * simCardUsdBrl : safeAmount;
+  const cardDeltaBrl = simCardBrl - liveCardBrl;
+  const cardDeltaBrlPct = liveCardBrl > 0 ? (cardDeltaBrl / liveCardBrl) * 100 : 0;
+
+  const livePixBrl =
+    direction === 'ARS_TO_BRL'
+      ? safeLivePix > 0
+        ? safeAmount / safeLivePix
+        : 0
+      : safeAmount;
+  const simPixBrl =
+    direction === 'ARS_TO_BRL'
+      ? simPixRate > 0
+        ? safeAmount / simPixRate
+        : 0
+      : safeAmount;
+  const pixDeltaBrl = simPixBrl - livePixBrl;
+  const pixDeltaBrlPct = livePixBrl > 0 ? (pixDeltaBrl / livePixBrl) * 100 : 0;
+
+  // Vencedor no cenário simulado
+  let cardWinsSimulated = true;
+  let simCardVsPixDiff = 0;
+  let simCardVsPixDiffPct = 0;
+
+  if (direction === 'BRL_TO_ARS') {
+    cardWinsSimulated = simCardArs <= simPixArs;
+    simCardVsPixDiff = Math.abs(simCardArs - simPixArs);
+    const minVal = Math.min(simCardArs, simPixArs);
+    simCardVsPixDiffPct = minVal > 0 ? (simCardVsPixDiff / minVal) * 100 : 0;
+  } else {
+    cardWinsSimulated = simCardBrl >= simPixBrl;
+    simCardVsPixDiff = Math.abs(simCardBrl - simPixBrl);
+    const minVal = Math.min(simCardBrl, simPixBrl);
+    simCardVsPixDiffPct = minVal > 0 ? (simCardVsPixDiff / minVal) * 100 : 0;
+  }
+
+  return {
+    direction,
+    amount: safeAmount,
+    usdBrlChangePct,
+    usdArsChangePct,
+    liveCardRate,
+    simCardRate,
+    cardRateDelta,
+    cardRateDeltaPct,
+    livePixRate: safeLivePix,
+    simPixRate,
+    pixRateDelta,
+    pixRateDeltaPct,
+    simPixModoUsdPerBrl,
+    liveCardUsd,
+    simCardUsd,
+    liveCardArs,
+    simCardArs,
+    cardDeltaArs,
+    cardDeltaArsPct,
+    livePixArs,
+    simPixArs,
+    pixDeltaArs,
+    pixDeltaArsPct,
+    liveCardBrl,
+    simCardBrl,
+    cardDeltaBrl,
+    cardDeltaBrlPct,
+    livePixBrl,
+    simPixBrl,
+    pixDeltaBrl,
+    pixDeltaBrlPct,
+    cardWinsSimulated,
+    simCardVsPixDiff,
+    simCardVsPixDiffPct,
+  };
+}
+
 export interface DavidSpendingFeedback {
   level: 'benchmark' | 'calm' | 'watch' | 'warning' | 'critical';
   badge: string;
